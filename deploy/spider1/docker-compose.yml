@@ -1,0 +1,42 @@
+# Local pipeline and query server on spider1. Its own compose project; it touches neither the
+# OpenClaw stack nor the resoluciones containers. Raw files are mounted read-only.
+#   docker compose -f deploy/spider1/docker-compose.yml build
+#   docker compose -f deploy/spider1/docker-compose.yml run --rm rupe-job rupe replay --year 2026
+#   docker compose -f deploy/spider1/docker-compose.yml up -d rupe-mcp
+# Needs deploy/spider1/.env (mode 600, never committed) with
+#   RUPE_MCP_TOKEN=<32+ random characters>      RUPE_MCP_ALLOWED_HOSTS=<optional extra host names>
+name: rupe
+services:
+  rupe-job:
+    build: ../..
+    image: rupe:local
+    profiles: ["job"]          # only through `docker compose run`
+    user: "${RUPE_UID:-1000}:${RUPE_GID:-1000}"
+    command: ["rupe", "replay"]
+    volumes:
+      - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}:/data
+      - ${RUPE_RAW_HOST:-/home/nrodriguezm/.openclaw/workspace/rupe/raw_storage}:/raw:ro
+    network_mode: "none"       # nothing here may fetch anything
+    cpus: 6
+    init: true
+
+  # Query tools over MCP (streamable HTTP), on spider1's loopback only.
+  rupe-mcp:
+    image: rupe:local
+    container_name: rupe-mcp
+    user: "${RUPE_UID:-1000}:${RUPE_GID:-1000}"
+    command: ["rupe", "mcp", "--http", "0.0.0.0:8765"]
+    environment:
+      RUPE_MCP_TOKEN: "${RUPE_MCP_TOKEN:?set RUPE_MCP_TOKEN in deploy/spider1/.env}"
+      RUPE_MCP_ALLOWED_HOSTS: "rupe-mcp,${RUPE_MCP_ALLOWED_HOSTS:-}"
+      RUPE_MCP_MAX_RESULT_CHARS: "${RUPE_MCP_MAX_RESULT_CHARS:-60000}"
+    volumes:
+      # Writable: SQLite WAL readers need the -shm file. The tools open the database with mode=ro.
+      - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}:/data
+    ports:
+      - "127.0.0.1:${RUPE_MCP_PORT:-8792}:8765"
+    cpus: 2
+    init: true
+    restart: unless-stopped
+    logging:
+      options: {max-size: "10m", max-file: "3"}

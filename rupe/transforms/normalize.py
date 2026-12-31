@@ -1,0 +1,70 @@
+"""Text, amount and date normalization. `norm` gives the same shape as the sister project's."""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+
+def norm(text) -> str:
+    """Uppercase without accents, whitespace collapsed."""
+    if text is None:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", str(text))
+    return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().split())
+
+
+def clean(text) -> str:
+    return " ".join((text or "").replace("\ufeff", "").split())
+
+
+# The site prints one label per exchange-rate type; the currency is what matters here.
+_MONEDAS = {
+    "$": "UYU", "PESOS URUGUAYOS": "UYU", "UI": "UI", "UNIDAD INDEXADA": "UI",
+    "UR": "UR", "UNIDAD REAJUSTABLE": "UR", "£": "GBP", "REAL": "BRL",
+    "PESO ARGENTINO": "ARS", "PESO COLOMBIANO": "COP", "RAND SUDAFRICANO": "ZAR",
+}
+
+
+def moneda(label: str) -> str | None:
+    """'$' -> UYU, 'U$S B' -> USD, ... An unknown label is kept, in capitals, never guessed."""
+    key = norm(label)
+    if not key:
+        return None
+    if key in _MONEDAS:
+        return _MONEDAS[key]
+    if key.startswith(("U$S", "US$", "USD", "DOLAR", "DLS")):
+        return "USD"
+    if key.startswith("EUR"):
+        return "EUR"
+    return key
+
+
+_AMOUNT = re.compile(r"^(.*?)\s*(-?\s?\d[\d.]*(?:,\d+)?)$", re.S)
+_QUANTITY = re.compile(r"^(-?\d[\d.]*(?:,\d+)?)\s*(.*)$", re.S)
+
+
+def number(text: str) -> float:
+    """'1.234.567,89' -> 1234567.89 (the site always uses . for thousands and , for decimals)."""
+    return float(text.replace(" ", "").replace(".", "").replace(",", "."))
+
+
+def amount(text: str | None) -> tuple[float | None, str | None, str | None]:
+    """'U$S B 1.234,50' -> (1234.5, 'USD', 'U$S B')."""
+    m = _AMOUNT.match(clean(text))
+    if not m:
+        return None, None, None
+    return number(m[2]), moneda(m[1]), m[1] or None
+
+
+def quantity(text: str | None) -> tuple[float | None, str | None]:
+    m = _QUANTITY.match(clean(text))
+    return (number(m[1]), m[2] or None) if m else (None, None)
+
+
+_DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})(?:\s+(\d{2}:\d{2}))?")
+
+
+def date_time(text: str | None) -> tuple[str | None, str | None]:
+    """'21/03/2024 16:01hs' -> ('2024-03-21', '16:01')."""
+    m = _DATE.search(text or "")
+    return (f"{m[3]}-{m[2]}-{m[1]}", m[4]) if m else (None, None)
