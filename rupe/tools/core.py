@@ -252,7 +252,9 @@ def _one_supplier(conn, proveedor_id, rut, name) -> dict:
     return found[0]
 
 
-_COVERAGE_NOTE = "totals are sums of award lines with taxes, one per currency (never add currencies); amounts are as published, unchecked"
+_COVERAGE_NOTE = ("totals are sums of award lines with taxes, one per currency (never add currencies), without the state's own sales "
+                  "(Venta/Arrendamiento). Amounts are as published: when lineas_dudosas > 0 the total contains an implausible line, "
+                  "probably a typing error in the source; say so and give the total without it")
 
 
 def _coverage(conn) -> dict:
@@ -270,14 +272,18 @@ _NOTES = [
     "whose estado may also be desierta, sin_efecto or ofertas_rechazadas (no awards).",
     "anio and fecha are the publication date on the site, not the purchase date (fecha_compra) or the number's year (anio_compra).",
     "Buyers: inciso (agency) and unidad_ejecutora (unit). Filter with inciso_norm / unidad_norm: UPPERCASE without accents, e.g. "
-    "inciso_norm = 'INTENDENCIA DE MONTEVIDEO'.",
-    "Before quoting a large total check outliers: the source has typing errors (a price typed as a quantity). cuadra = 0 marks pages "
+    "inciso_norm = 'INTENDENCIA DE MONTEVIDEO'. That agency also holds the unit JUNTA DEPARTAMENTAL DE MONTEVIDEO (the legislature): for the "
+    "Intendencia alone add unidad_norm = 'INTENDENCIA DE MONTEVIDEO'.",
+    "Before quoting a large total check outliers: the source has typing errors. In v_adjudicaciones monto_dudoso = 1 marks implausible "
+    "lines: exclude them and say so. es_venta = 1 are sales by the state (negative amounts, income): exclude them from spending. cuadra = 0 marks pages "
     "whose lines do not add up to the page total; paginas_items > 1 marks pages with only the first 100 lines captured.",
     "Rankings: a supplier with posible_persona_fisica = 1 may be an individual trading under their own name; do not list them by name, "
     "report them as a group ('personas físicas').",
     "Text search: publicaciones_fts match '...' (columns objeto, items, comprador); publicaciones_fts.rowid = publicaciones.pid.",
-    "Extensions of a contract (relaciones.tipo = 'ampliacion') are separate publications when captured; relaciones.monto is what the "
-    "original page prints about them.",
+    "Outcomes with a monto_total but no award lines (n_items = 0, almost all ANTEL) do not publish the supplier on the page; it is only in the "
+    "attached resolution. Their money is not in v_adjudicaciones: use publicaciones.monto_total.",
+    "Extensions of a contract (relaciones.tipo = 'ampliacion') are separate pages that were not captured: their money is only in "
+    "relaciones.monto, not in the award totals.",
 ]
 
 
@@ -339,7 +345,7 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
     try:
         supplier = _one_supplier(conn, proveedor_id, rut, name)
         where, params = _dates(date_from, date_to, "fecha")
-        where, params = ["proveedor_id = ?", *where], [supplier["proveedor_id"], *params]
+        where, params = ["proveedor_id = ?", "es_venta = 0", *where], [supplier["proveedor_id"], *params]
         if buyer:
             sql, words = _words(conn, "(inciso_norm || ' ' || unidad_norm)", buyer)
             where.append(sql)
@@ -347,9 +353,9 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
         cond = " and ".join(where)
         return {
             "supplier": supplier,
-            "totals": _rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, round(sum(monto),2) total "
+            "totals": _rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, round(sum(monto),2) total, sum(monto_dudoso) lineas_dudosas "
                                   f"from v_adjudicaciones where {cond} group by 1,2 order by 1 desc,2", params),
-            "buyers": _rows(conn, f"select inciso, moneda, count(distinct publicacion_id) publicaciones, round(sum(monto),2) total "
+            "buyers": _rows(conn, f"select inciso, moneda, count(distinct publicacion_id) publicaciones, round(sum(monto),2) total, sum(monto_dudoso) lineas_dudosas "
                                   f"from v_adjudicaciones where {cond} group by inciso_norm, moneda order by 3 desc, 4 desc limit 20", params),
             "awards": _rows(conn, f"select publicacion_id, fecha, tipo_procedimiento, numero, inciso, unidad_ejecutora, objeto, moneda, "
                                   f"count(*) lineas, round(sum(monto),2) total, source_url from v_adjudicaciones where {cond} "
@@ -376,17 +382,18 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
             raise ToolError("not_found", f"no buyer matches {buyer!r}",
                             "use words of the agency or unit name, e.g. 'intendencia de montevideo'; buyers_top in rupe_describe_schema lists the largest")
         dates, dparams = _dates(date_from, date_to, "fecha")
-        full, params2 = " and ".join([cond, *dates]), [*params, *dparams]
+        full, params2 = " and ".join([cond, "es_venta = 0", *dates]), [*params, *dparams]
         ranking = _rows(conn, f"select proveedor_id, proveedor, rut, posible_persona_fisica, moneda, count(distinct publicacion_id) publicaciones, "
-                              f"round(sum(monto),2) total from v_adjudicaciones where {full} group by proveedor_id, moneda", params2)
+                              f"round(sum(monto),2) total, sum(monto_dudoso) lineas_dudosas from v_adjudicaciones where {full} group by proveedor_id, moneda", params2)
         # one ranking per currency; individuals are one line
         top, people = [], {}
         for row in ranking:
             if row.pop("posible_persona_fisica"):
                 group = people.setdefault(row["moneda"], {"proveedor": "(personas físicas)", "moneda": row["moneda"], "proveedores": 0,
-                                                          "publicaciones": 0, "total": 0.0})
+                                                          "publicaciones": 0, "total": 0.0, "lineas_dudosas": 0})
                 group["proveedores"] += 1
                 group["publicaciones"] += row["publicaciones"]
+                group["lineas_dudosas"] += row["lineas_dudosas"]
                 group["total"] = round(group["total"] + (row["total"] or 0), 2)
             else:
                 top.append(row)
@@ -396,10 +403,10 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
         return {
             "buyer_matches": matched,
             "totals": _rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, count(distinct proveedor_id) proveedores, "
-                                  f"round(sum(monto),2) total from v_adjudicaciones where {full} group by 1,2 order by 1 desc,2", params2),
+                                  f"round(sum(monto),2) total, sum(monto_dudoso) lineas_dudosas from v_adjudicaciones where {full} group by 1,2 order by 1 desc,2", params2),
             "top_suppliers_by_currency": top, "natural_persons": list(people.values()),
             "largest_awards": _rows(conn, f"select publicacion_id, fecha, tipo_procedimiento, numero, unidad_ejecutora, objeto, moneda, "
-                                          f"round(sum(monto),2) total, cuadra, source_url from v_adjudicaciones where {full} "
+                                          f"round(sum(monto),2) total, sum(monto_dudoso) lineas_dudosas, cuadra, source_url from v_adjudicaciones where {full} "
                                           "group by publicacion_id, moneda order by total desc limit 10", params2),
             "note": _COVERAGE_NOTE, "coverage": _coverage(conn),
         }
@@ -524,7 +531,7 @@ TOOLS: list[Tool] = [
          "Without query it lists the latest publications that pass the filters.",
          _obj({"query": {"type": "string", "description": "Words (all must appear), or an FTS5 expression with OR, NOT, prefix* or \"a phrase\"."},
                "buyer": _BUYER, "clase": {"type": "string", "enum": ["llamado", "resultado"], "description": "Call for offers, or outcome."},
-               "estado": {"type": "string", "enum": ["llamado", "adjudicada_totalmente", "adjudicada_parcialmente", "sin_efecto", "desierta", "ofertas_rechazadas"]},
+               "estado": {"type": "string", "enum": ["llamado", "adjudicada_totalmente", "adjudicada_parcialmente", "sin_efecto", "desierta", "ofertas_rechazadas", "lista_corta_seleccionada"]},
                "date_from": _FROM, "date_to": _TO, "limit": _LIMIT_P}),
          search_publications),
     Tool("rupe_get_publication",

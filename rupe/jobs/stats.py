@@ -11,8 +11,9 @@ REPORTS = {
     "Awards by year": "select p.anio, count(*) lineas, count(distinct a.publicacion_id) publicaciones, "
                       "count(distinct a.proveedor_rut) ruts from adjudicaciones a join publicaciones p on p.id = a.publicacion_id "
                       "group by 1 order by 1",
-    "Awarded by year and currency": "select anio, moneda, count(*) lineas, round(sum(monto),2) total from v_adjudicaciones "
-                                    "where monto is not null group by 1,2 order by 1, 3 desc",
+    "Awarded by year and currency": "select anio, moneda, count(*) lineas, round(sum(monto),2) total, sum(monto_dudoso) dudosas, "
+                                    "round(sum(case when monto_dudoso=0 then monto end),2) total_sin_dudosas from v_adjudicaciones "
+                                    "where monto is not null and es_venta=0 group by 1,2 order by 1, 3 desc",
     "Do the lines add up to the page total?": "select anio, count(*) con_adjudicacion, sum(cuadra=1) cuadra, sum(cuadra=0) no_cuadra, "
                                               "sum(cuadra is null) no_comparable, sum(paginas_items>1) paginas_faltantes from publicaciones "
                                               "where id in (select publicacion_id from adjudicaciones) group by 1 order by 1",

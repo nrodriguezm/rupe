@@ -55,17 +55,27 @@ def test_supplier_tools(database):
         [found] = call_tool("rupe_find_supplier", {"text": text})["suppliers"]
         assert (found["rut"], found["n_adjudicaciones"]) == ("219999990016", 2)
     result = call_tool("rupe_supplier_awards", {"rut": "219999990016", "date_from": "2026-01-01"})
-    assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total": 1220.0}]
+    assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total": 1220.0, "lineas_dudosas": 0}]
     assert result["awards"][0]["publicacion_id"] == "900001"
     assert call_tool("rupe_supplier_awards", {"rut": "123"})["error"]["type"] == "invalid_arguments"
     assert call_tool("rupe_supplier_awards", {"name": "nadie"})["error"]["type"] == "not_found"
     assert call_tool("rupe_supplier_awards", {"name": "e"})["error"]["type"] == "ambiguous"
 
 
+def test_state_sales_and_implausible_lines(database):
+    database.execute("update adjudicaciones set monto_total = 2e10 where publicacion_id = '900001' and proveedor_rut is not null")
+    database.execute("update publicaciones set tipo_procedimiento = 'Venta/Arrendamiento por Remate' where id = 'i900003'")
+    database.commit()
+    result = call_tool("rupe_supplier_awards", {"rut": "219999990016"})
+    assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total": 2e10, "lineas_dudosas": 1}]
+    assert sql("select anio, lineas_dudosas from v_comprador_anual")["rows"] == [[2026, 1]]
+
+
 def test_buyer_awards_groups_individuals(database):
     result = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "date_from": "2026-01-01"})
     assert [t["proveedor"] for t in result["top_suppliers_by_currency"]] == ["FERRETERIA INVENTADA S A"]
-    assert result["natural_persons"] == [{"proveedor": "(personas físicas)", "moneda": "UYU", "proveedores": 1, "publicaciones": 1, "total": 610.0}]
+    assert result["natural_persons"] == [{"proveedor": "(personas físicas)", "moneda": "UYU", "proveedores": 1, "publicaciones": 1, "total": 610.0,
+                                          "lineas_dudosas": 0}]
     assert call_tool("rupe_buyer_awards", {"buyer": "atlantida"})["error"]["type"] == "not_found"
 
 

@@ -194,34 +194,41 @@ create table if not exists pipeline_runs (
 
 -- ---------------------------------------------------------------- views
 -- One row per award line, with its publication and the supplier's canonical name.
+-- es_venta = 1: the state sells or lets (auctions, land): that money is income, printed as a negative amount.
+-- monto_dudoso = 1: a single line of UYU 3,000 million or more (75 million USD / EUR): implausible, to be checked
+-- against the attached resolution. The largest plausible line of 2024-2026 is UYU 1,858 million.
 drop view if exists v_adjudicaciones;
 create view v_adjudicaciones as
 select a.id as adjudicacion_id, a.publicacion_id, p.fecha_publicacion as fecha, p.anio, p.tipo_procedimiento, p.numero,
        p.inciso, p.unidad_ejecutora, p.inciso_norm, p.unidad_norm, p.estado, p.objeto,
        a.item_nro, a.descripcion, a.cod_articulo, a.cantidad, a.unidad, a.precio_unitario, a.monto_total as monto, a.moneda,
-       a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, p.cuadra, p.source_url
+       a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, p.cuadra,
+       coalesce(p.tipo_procedimiento like 'Venta/Arrendamiento%', 0) as es_venta,
+       coalesce(abs(a.monto_total) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 7.5e7 when 'EUR' then 7.5e7 end, 0) as monto_dudoso,
+       p.source_url
 from adjudicaciones a
 join publicaciones p on p.id = a.publicacion_id
 left join proveedores v on v.id = a.proveedor_id;
 
+-- The yearly views leave the state's sales out and keep the doubtful lines, counted in lineas_dudosas.
 drop view if exists v_proveedor_anual;
 create view v_proveedor_anual as
 select proveedor_id, rut, proveedor, posible_persona_fisica, anio, moneda,
-       count(distinct publicacion_id) as publicaciones, count(*) as lineas, round(sum(monto), 2) as total
-from v_adjudicaciones group by proveedor_id, anio, moneda;
+       count(distinct publicacion_id) as publicaciones, count(*) as lineas, round(sum(monto), 2) as total, sum(monto_dudoso) as lineas_dudosas
+from v_adjudicaciones where es_venta = 0 group by proveedor_id, anio, moneda;
 
 drop view if exists v_comprador_anual;
 create view v_comprador_anual as
 select inciso_norm, inciso, anio, moneda, count(distinct publicacion_id) as publicaciones,
-       count(distinct proveedor_id) as proveedores, round(sum(monto), 2) as total
-from v_adjudicaciones group by inciso_norm, anio, moneda;
+       count(distinct proveedor_id) as proveedores, round(sum(monto), 2) as total, sum(monto_dudoso) as lineas_dudosas
+from v_adjudicaciones where es_venta = 0 group by inciso_norm, anio, moneda;
 
 -- Top suppliers of a buyer, or the buyers of a supplier: filter by inciso_norm or by rut.
 drop view if exists v_comprador_proveedor;
 create view v_comprador_proveedor as
 select inciso_norm, inciso, proveedor_id, rut, proveedor, posible_persona_fisica, anio, moneda,
-       count(distinct publicacion_id) as publicaciones, round(sum(monto), 2) as total
-from v_adjudicaciones group by inciso_norm, proveedor_id, anio, moneda;
+       count(distinct publicacion_id) as publicaciones, round(sum(monto), 2) as total, sum(monto_dudoso) as lineas_dudosas
+from v_adjudicaciones where es_venta = 0 group by inciso_norm, proveedor_id, anio, moneda;
 
 drop view if exists v_publicaciones_estado;
 create view v_publicaciones_estado as

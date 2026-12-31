@@ -3,7 +3,17 @@
 Guidance for agents working in this repo. See `README.md` for the full command
 reference and `docs/plans/` for design docs.
 
-## Orientation
+## Current state (read this first)
+
+- The live code is the `rupe/` package: SQLite, no Supabase. See `README.md`, `docs/querying.md`, `docs/coherence.md`,
+  `docs/deploy-spider1.md` and `docs/plan.md`. Tests: `uv run pytest` (`tests/local`, invented fixtures only).
+- `pipeline/`, `apps/`, `scripts/` and the spider1 section below describe the legacy Postgres pipeline. `rupe/` must not import it.
+- Do not request anything from government sites without the owner's approval (`docs/plan.md`).
+- On spider1 the work directory is `~/rupe`. `~/.openclaw/workspace/rupe` is a read-only source of raw files; its uncommitted
+  work was saved in the branch `spider1-wip-2026-04`.
+- Public repo: no secrets, no C.I. numbers, no names of private individuals in code, tests, docs or commits.
+
+## Orientation (legacy)
 
 - **What this is:** pipeline to ingest, normalize, score, and assign Uruguay
   public procurement opportunities (ARCE/Compras Estatales + RUPE datasets) into
