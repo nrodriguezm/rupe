@@ -97,6 +97,8 @@ create table if not exists raw_detail_snapshots (
   payload_hash text not null,
   unique (external_id, payload_hash)
 );
+create index if not exists idx_raw_detail_external_id on raw_detail_snapshots(external_id);
+create index if not exists idx_opportunities_source_id on opportunities(source, id desc);
 
 alter table raw_rss_snapshots add column if not exists payload_path text;
 alter table raw_rss_snapshots add column if not exists payload_size_bytes bigint;

@@ -14,16 +14,15 @@ from pipeline.storage_local import save_raw
 from pipeline.transforms.upsert_raw_snapshots import insert_detail_snapshot
 
 
-def pending_ids(conn, limit: int = 500) -> list[str]:
+def pending_ids(conn, limit: int = 200) -> list[str]:
     q = """
     select o.external_id
     from opportunities o
-    left join (
-      select external_id, max(fetched_at) as last_raw
-      from raw_detail_snapshots
-      group by external_id
-    ) r on r.external_id = o.external_id
-    where o.source='compras_estatales' and r.external_id is null
+    where o.source='compras_estatales'
+      and o.external_id is not null
+      and not exists (
+        select 1 from raw_detail_snapshots r where r.external_id = o.external_id
+      )
     order by o.id desc
     limit %s
     """
@@ -36,6 +35,8 @@ def main() -> None:
     done = 0
     errs = []
     with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("set statement_timeout = 0")
         ids = pending_ids(conn)
         for ext_id in ids:
             try:
