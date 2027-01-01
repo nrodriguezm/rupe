@@ -22,6 +22,7 @@ uv run pytest
 - [docs/coherence.md](docs/coherence.md): conventions shared with the resoluciones project
 - [docs/deploy-spider1.md](docs/deploy-spider1.md): where it runs and how to re-run it
 - [docs/plan.md](docs/plan.md): sources by period, and the collector and how to start it
+- [docs/bot-instructions.md](docs/bot-instructions.md): instructions for a chatbot that uses the tools; [docs/catalog/cases.json](docs/catalog/cases.json): questions to test it
 
 ## Legacy pipeline (Postgres / Supabase)
 
