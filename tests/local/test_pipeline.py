@@ -111,11 +111,14 @@ def test_the_new_columns_are_filled_when_an_old_database_is_opened(database):
     for view in [r[0] for r in database.execute("select name from sqlite_master where type = 'view'")]:
         database.execute(f"drop view {view}")
     database.execute("alter table compras drop column monto_total_con_impuestos")
+    database.execute("drop index compras_publicacion")
+    database.execute("alter table compras drop column publicacion_id")
     database.execute("alter table ocds_archivos drop column huecos")
     database.commit()
     conn = db.connect(path)
     assert one(conn, "select count(*) > 0, sum(monto_total is not monto_total_con_impuestos) from compras where monto_total is not null") == (1, 0)
     assert one(conn, "select count(*) from pragma_table_info('ocds_archivos') where name = 'huecos'") == (1,)
+    assert one(conn, "select count(*) > 0, sum(publicacion_id is not id) from compras") == (1, 0)
 
 
 def test_files_index(database, raw):

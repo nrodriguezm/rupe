@@ -129,7 +129,7 @@ def build(conn) -> dict:
     conn.execute("delete from compras")
     conn.execute(_PAGINAS)
     conn.execute(_ARCHIVOS, (settings.SOURCE_URL.format(id=""),))
-    conn.execute("update compras set monto_total_con_impuestos = monto_total where monto_total is not null")
+    conn.execute("update compras set publicacion_id = id, monto_total_con_impuestos = monto_total")
     conn.execute(_ARTICULOS)
     conn.execute("create unique index temp.textos_id on textos(id)")
     conn.execute("update compras set articulos = (select substr(replace(items, char(10), '; '), 1, 300) from temp.textos t where t.id = compras.id) "

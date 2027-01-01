@@ -69,8 +69,34 @@ def test_state_sales_and_implausible_lines(database):
     database.execute("update publicaciones set tipo_procedimiento = 'Venta/Arrendamiento por Remate' where id = 'i900003'")
     suppliers.build(database)
     result = call_tool("rupe_supplier_awards", {"rut": "219999990016"})
-    assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total_sin_impuestos": 1e10, "total_con_impuestos": 2e10, "lineas_dudosas": 1}]
+    assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total_sin_impuestos": 1e10, "total_con_impuestos": 2e10, "lineas_dudosas": 1,
+                                 "publicaciones_sin_dudosas": 0, "total_sin_impuestos_sin_dudosas": None}]
     assert sql("select anio, lineas_dudosas from v_comprador_anual")["rows"] == [[2026, 1]]
+
+
+def test_a_total_without_the_implausible_lines_has_its_own_count(database):
+    """411 purchases beside a total that covers 408 of them is wrong."""
+    database.execute("update adjudicaciones set precio_unitario = 1e9 where publicacion_id = '900001'")
+    database.commit()
+    sane = dict(zip(("n", "total"), sql("select count(distinct publicacion_id), round(sum(monto_sin_impuestos), 2) from v_adjudicaciones "
+                                        "where inciso_norm = 'INTENDENCIA DE PRUEBA' and es_venta = 0 and monto_dudoso = 0 and moneda = 'UYU'")["rows"][0]))
+    rows = [t for t in call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"})["totals"] if t["moneda"] == "UYU"]
+    dubious = [t for t in rows if t["lineas_dudosas"]]
+    assert dubious and all("publicaciones_sin_dudosas" not in t for t in rows if not t["lineas_dudosas"])
+    assert all(t["publicaciones_sin_dudosas"] < t["publicaciones"] for t in dubious)
+    assert sum(t.get("publicaciones_sin_dudosas", t["publicaciones"]) for t in rows) == sane["n"]
+    assert sum((t["total_sin_impuestos_sin_dudosas"] or 0) if t["lineas_dudosas"] else t["total_sin_impuestos"] for t in rows) == (sane["total"] or 0)
+
+
+def test_the_sane_part_of_a_row_keeps_its_purchases(database):
+    """One purchase with an implausible line and a good one, and another without any, in one year and currency."""
+    database.execute("update adjudicaciones set precio_unitario = 1e9 where publicacion_id = '900001' and orden = (select min(orden) from adjudicaciones where publicacion_id = '900001')")
+    database.execute("update compras set anio = 2026, fecha = '2026-02-02' where id = 'i900003'")
+    database.commit()
+    for tool, arguments in (("rupe_buyer_awards", {"buyer": "intendencia de prueba"}), ("rupe_supplier_awards", {"rut": "219999990016"})):
+        [row] = [t for t in call_tool(tool, arguments)["totals"] if t["lineas_dudosas"]]
+        assert row["publicaciones"] == 2 and 0 < row["publicaciones_sin_dudosas"] <= 2
+        assert 0 < row["total_sin_impuestos_sin_dudosas"] < row["total_sin_impuestos"]
 
 
 def test_buyer_awards_groups_individuals(database):

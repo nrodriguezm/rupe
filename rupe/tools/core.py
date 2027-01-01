@@ -401,11 +401,22 @@ def _buyer(conn, text: str, prefix: str = "") -> tuple[str, list, str | None]:
 _COVERAGE_NOTE = ("total_sin_impuestos is the sum of award lines without taxes, one per currency (never add currencies), without the state's own "
                   "sales. Use it to compare and rank: it exists for every line. total_con_impuestos is null when any line lacks it: "
                   "those of the yearly files, and the few without a quantity. Amounts are as published: when lineas_dudosas > 0 the total contains an implausible line, probably a "
-                  "typing error in the source; say so and give the total without it. Mind coverage.aviso")
-_DISTINCT_NOTE = "For how many purchases use publicaciones_distintas: never add publicaciones of several currencies, a purchase in two currencies is in both. null: there was no time to count them, narrow the dates"
+                  "typing error in the source; say so and give, from the same row of totals, total_sin_impuestos_sin_dudosas with its own count publicaciones_sin_dudosas. Mind coverage.aviso")
+_DISTINCT_NOTE = "For how many purchases use publicaciones_distintas (implausible lines included): never add publicaciones of several currencies, a purchase in two currencies is in both. null: there was no time to count them, narrow the dates"
 _ARTICLES = "case when objeto is null then substr(group_concat(distinct descripcion), 1, 300) end"
 _TOTALS = ("round(sum(monto_sin_impuestos),2) total_sin_impuestos, "
            "case when count(*) = count(monto_con_impuestos) then round(sum(monto_con_impuestos),2) end total_con_impuestos, sum(monto_dudoso) lineas_dudosas")
+# The same total and its own count without the implausible lines: a count over every line beside a total that leaves some out is wrong.
+_SANE = ("count(distinct case when monto_dudoso = 0 then publicacion_id end) publicaciones_sin_dudosas, "
+         "round(sum(case when monto_dudoso = 0 then monto_sin_impuestos end),2) total_sin_impuestos_sin_dudosas")
+
+
+def _only_when_dubious(rows: list[dict]) -> list[dict]:
+    """Drop the columns of _SANE from the rows where they say nothing new."""
+    for row in rows:
+        if not row["lineas_dudosas"]:
+            del row["publicaciones_sin_dudosas"], row["total_sin_impuestos_sin_dudosas"]
+    return rows
 
 
 def _distinct(conn, cond: str, params) -> dict | None:
@@ -571,8 +582,8 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
             + " and has no award in the loaded data. Say that, with the years of coverage: no award here does not prove that it never sold to the state")}
         return {
             "supplier": supplier, **none, **({"buyer_read_as": read_as} if buyer and read_as else {}),
-            "totals": _rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS} "
-                                  f"from v_adjudicaciones where {cond} group by 1,2 order by 1 desc,2", params),
+            "totals": _only_when_dubious(_rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS}, {_SANE} "
+                                                     f"from v_adjudicaciones where {cond} group by 1,2 order by 1 desc,2", params)),
             "buyers": _rows(conn, f"select inciso, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS} "
                                   f"from v_adjudicaciones where {cond} group by inciso_norm, moneda order by 3 desc, 4 desc limit 20", params),
             "awards": _rows(conn, f"select publicacion_id, fuente, fecha, tipo_procedimiento, numero, inciso, unidad_ejecutora, objeto, {_ARTICLES} articulos, moneda, "
@@ -606,8 +617,8 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
                              f"publicaciones, {_TOTALS} from v_adjudicaciones where {full} and posible_persona_fisica = 1 group by moneda", params2)
         return {
             "buyer_matches": matched, **({"buyer_read_as": read_as} if read_as else {}),
-            "totals": _rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, count(distinct proveedor_id) proveedores, "
-                                  f"{_TOTALS} from v_adjudicaciones where {full} group by 1,2 order by 1 desc,2", params2),
+            "totals": _only_when_dubious(_rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, count(distinct proveedor_id) proveedores, "
+                                                     f"{_TOTALS}, {_SANE} from v_adjudicaciones where {full} group by 1,2 order by 1 desc,2", params2)),
             "top_suppliers_by_currency": top, "natural_persons": people,
             "largest_awards": _rows(conn, f"select publicacion_id, fuente, fecha, tipo_procedimiento, numero, unidad_ejecutora, objeto, {_ARTICLES} articulos, moneda, "
                                           f"{_TOTALS}, cuadra, original_id, source_url from v_adjudicaciones where {full} "
@@ -698,7 +709,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
                        "precio_unitario, monto_sin_impuestos, and total_sin_impuestos in totals, which adds every line stored, also those not listed when items_truncated. Say which one you give")
         if pub["related_totals"] or pub.get("extensions_totals"):
             pub["note"] += (". related_totals counts and adds related by kind and currency, WITH taxes; extensions_totals adds the lines of the publications in extensions, WITHOUT taxes: "
-                            "the same extensions seen twice. Copy one of them, never add the two nor the rows yourself")
+                            "the same extensions seen twice. Both are final, over every row of this publication: copy one, never add the two nor the rows yourself, and do not query again to check")
         if pub["lineas_faltantes"]:
             pub["note"] += ". The last lines of this purchase are missing: totals is a minimum"
         if pub["clase"] == "resultado" and not (pub["estado"] or "").startswith("adjudicada"):
@@ -772,7 +783,7 @@ TOOLS: list[Tool] = [
          search_publications),
     Tool("rupe_get_publication",
          "One publication in full by its id: status, dates, amounts, award lines with supplier and price (or the items asked for), participants, "
-         "extensions with their count and sum (related_totals with taxes, extensions_totals without), attachments and source_url.",
+         "extensions with their count and sum (related_totals with taxes, extensions_totals without: final, no need to check them), attachments and source_url.",
          _obj({"publicacion_id": {"type": "string", "description": "Publication id, e.g. '1331596' or 'i416897'."},
                "max_items": {"type": "integer", "description": "How many lines to return (default 50, max 500).", "minimum": 1, "maximum": 500}}, ["publicacion_id"]),
          get_publication),

@@ -35,11 +35,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if (cols := columns("rupe_registro")) and "tipo_doc" not in cols:
         conn.execute("drop table rupe_registro")
     for table, column, kind in (("proveedores", "en_rupe", "integer"), ("publicaciones", "paginas_capturadas", "integer not null default 1"),
-                                ("ocds_archivos", "huecos", "text"), ("compras", "monto_total_con_impuestos", "real")):
+                                ("ocds_archivos", "huecos", "text"), ("compras", "monto_total_con_impuestos", "real"), ("compras", "publicacion_id", "text")):
         if (cols := columns(table)) and column not in cols:
             conn.execute(f"alter table {table} add column {column} {kind}")
             if column == "monto_total_con_impuestos":
                 conn.execute("update compras set monto_total_con_impuestos = monto_total where monto_total is not null")
+            if (table, column) == ("compras", "publicacion_id"):
+                conn.execute("update compras set publicacion_id = id")
     conn.commit()
 
 
