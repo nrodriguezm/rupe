@@ -58,6 +58,7 @@ _DEPARTAMENTOS = ("ARTIGAS", "CANELONES", "CERRO LARGO", "COLONIA", "DURAZNO", "
                   "RIO NEGRO", "RIVERA", "ROCHA", "SALTO", "SAN JOSE", "SORIANO", "TACUAREMBO", "TREINTA Y TRES")
 _INTENDENCIA = re.compile(rf"(?:IMM?|INTENDENCIA(?: MUNICIPAL| DEPARTAMENTAL)?)(?: DE)? ({'|'.join(_DEPARTAMENTOS)})")
 SHORT = 4                                    # a term this short must be a whole word: OSE is not in SAN JOSE
+NEAR = 0.6                                   # how much of a whole name must be alike to suggest it
 _MARKS = re.compile(r"[.,;:()/\"'-]")
 
 
@@ -94,12 +95,12 @@ def condition(conn, text: str, prefix: str = "") -> tuple[str | None, list, str 
 
 
 def near(conn, text: str, n: int = 6) -> list[str]:
-    """Names of buyers that look like the text, for the error message."""
+    """Names of buyers that look like the text, for the error message: they share a word, or most of their letters. None is better than an unrelated one."""
     key = norm(text)[:200]
     if len(key) <= SHORT + 2 and (close := difflib.get_close_matches(key, ALIASES, n, 0.6)):
         return [f"{a} ({ALIASES[a][1]})" for a in close]
     names = [r[0] for r in conn.execute("select distinct inciso_norm from compras where inciso_norm is not null")]
     words = [w for w in re.findall(r"\w+", key) if len(w) > SHORT]
-    scored = sorted(names, key=lambda name: (-sum(w in name or bool(difflib.get_close_matches(w, re.findall(r"\w+", name), 1, 0.8)) for w in words),
-                                             -difflib.SequenceMatcher(None, key, name).ratio(), name))
-    return scored[:n]
+    scored = [(-sum(w in name or bool(difflib.get_close_matches(w, re.findall(r"\w+", name), 1, 0.8)) for w in words),
+               -difflib.SequenceMatcher(None, key, name).ratio(), name) for name in names]
+    return [name for shared, alike, name in sorted(scored) if shared or -alike >= NEAR][:n]

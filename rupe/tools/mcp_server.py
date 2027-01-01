@@ -23,7 +23,7 @@ SERVER_NAME = "rupe"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 INSTRUCTIONS = (
     "Uruguayan state procurement (Compras Estatales) in a local database: calls, awards and suppliers. Call "
-    "rupe_describe_schema first. Use rupe_find_supplier + rupe_supplier_awards for a company, rupe_buyer_awards for "
+    "rupe_describe_schema first, unless your instructions already give the tables and columns. Use rupe_find_supplier + rupe_supplier_awards for a company, rupe_buyer_awards for "
     "an agency, rupe_search_publications for a subject, rupe_sql_query for exact numbers, rupe_get_publication "
     "before quoting one. Never add amounts in different currencies. Cite the publication number, date and source_url, "
     "and say which dates the database covers."

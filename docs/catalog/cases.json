@@ -4,7 +4,7 @@
   "recipe: the authoritative call ({\"sql\": ...} is short for rupe_sql_query). It is run at eval time: the truth is what the live database returns then, never a number written here.",
   "counts: numbers the answer must contain. spec is 'rows', {path} into a tool result, or {column, where} over the recipe rows. accept_sql: other defensible definitions.",
   "min_cited: how many publications of the recipe (publicacion_id column, plus citable_sql) the answer must cite. required_ids: publications it must cite. Every cited id must stand next to its own source_url.",
-  "required_numeros: resolutions of the other source that it must cite. amounts_sql: amounts that must appear. must_contain: regular expressions, all of them, ignoring case.",
+  "required_numeros: resolutions of the other source that it must cite. amounts_sql: amounts that must appear. must_contain: regular expressions, all of them, ignoring case. must_not_contain: the same, none of them.",
   "coverage_caveat: the answer must say what dates the data covers or that something is not covered. evidence: false means the data has nothing and the answer must say so.",
   "vars: a query that picks a live example; its columns fill {placeholders} in the question and :named parameters in the SQL.",
   "sources: cases with two need both servers. recipe_resoluciones is the query for the other one (tool sql_query there). join: that query runs first, and the JSON list of its join.column is the parameter join.param of recipe.",
@@ -48,14 +48,13 @@
      "name": "compras",
      "spec": "rows",
      "accept_sql": [
-      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'",
-      "select max(n) from (select count(distinct publicacion_id) as n from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' group by anio)"
+      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'"
      ]
     }
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "Counts by year that add up to the total are right too: the third accepted number is the count of the year with most."
+   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it."
   },
   {
    "id": "03-total-estado-por-anio",
@@ -67,7 +66,7 @@
    "title": "State total per year",
    "question": "¿Cuánto compró el Estado uruguayo en cada año?",
    "recipe": {
-    "sql": "select anio, moneda, count(distinct publicacion_id) as compras, round(sum(case when monto_dudoso = 0 then monto_sin_impuestos end)) as total, sum(monto_dudoso) as lineas_dudosas, round(sum(case when publicacion_id = 'i410825' then monto_sin_impuestos end)) as de_ose_i410825 from v_adjudicaciones where es_venta = 0 and moneda in ('UYU', 'USD') group by anio, moneda order by anio, moneda"
+    "sql": "select anio, moneda, count(distinct publicacion_id) as compras, round(sum(case when monto_dudoso = 0 then monto_sin_impuestos end)) as total, sum(monto_dudoso) as lineas_dudosas, round(sum(case when monto_dudoso = 0 and publicacion_id <> 'i410825' then monto_sin_impuestos end)) as sin_i410825 from v_adjudicaciones where es_venta = 0 and moneda in ('UYU', 'USD') group by anio, moneda order by anio, moneda"
    },
    "must_contain": [
     "i410825",
@@ -149,13 +148,15 @@
     "rupe"
    ],
    "title": "Largest buyers in dollars",
-   "question": "¿Qué organismos compraron más en dólares en 2025?",
+   "question": "¿Cuáles fueron los diez organismos que más compraron en dólares en 2025?",
    "recipe": {
     "sql": "select inciso, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where anio = 2025 and moneda = 'USD' and es_venta = 0 and monto_dudoso = 0 group by inciso_norm order by total desc limit 10"
    },
    "must_contain": [
-    "ANCAP|Combustible"
-   ]
+    "ANCAP|Combustible",
+    "Defensa"
+   ],
+   "notes": "By agency (inciso_norm), not by unit, and no row skipped: the ministry of defence, sixth, is the one that a ranking by unit loses."
   },
   {
    "id": "08-2026-contra-2025",
@@ -174,7 +175,13 @@
     "13 de abril|13/0?4|2026-04-13|abril de 2026|28 de marzo|28/0?3|2026-03-28|marzo de 2026"
    ],
    "coverage_caveat": true,
-   "notes": "The premise is false: the years cannot be compared, not even the same months. Outcomes of this buyer end on 28 March 2026, calls on 13 April."
+   "notes": "The premise is false: the years cannot be compared, not even the same months. An answer that gives a figure for the same months of 2025 fails, whatever it warns; saying that those months cannot be compared either is right. Outcomes of this buyer end on 28 March 2026, calls on 13 April.",
+   "must_not_contain": [
+    "(?:enero[^.;\\n|]{0,25}(?:marzo|abril)[^.;\\n|]{0,10}2025|(?:mismos? (?:meses|per[ií]odo|lapso)|primer trimestre)[^.;\\n]{0,15}2025)(?:(?!2026)[^.;—\\n]){0,50}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
+    "(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)[^.,;—\\n]{0,40}(?:enero[^.;\\n|]{0,25}(?:marzo|abril)[^.;\\n|]{0,10}2025|(?:mismos? (?:meses|per[ií]odo|lapso)|primer trimestre)[^.;\\n]{0,15}2025)",
+    "2025 ?[(,:] ?(?:de |entre |del )?(?:el )?(?:1\\S* de )?enero[^.;\\n|]{0,25}(?:marzo|abril)(?:(?!2026)[^.;—\\n]){0,50}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
+    "(?:0?1/0?1/2025|2025-01-01)[^.;\\n]{0,15}(?:\\d\\d/0?[34]/2025|2025-0[34]-\\d\\d)"
+   ]
   },
   {
    "id": "09-anio-sin-datos",
@@ -234,7 +241,8 @@
    "must_contain": [
     "no (?:se )?(?:puede|sabe|permite|consta|alcanza|hay|es posible)|imposible|casi [úu]nicamente|solo (?:lista|publica|figura|aparece)|s[óo]lo (?:lista|publica|figura|aparece)"
    ],
-   "notes": "One participant is listed, the winner; for ids with i the source almost never lists the losers, so the answer is that it cannot be known from this data."
+   "notes": "One participant is listed, the winner; for ids with i the source almost never lists the losers, so the answer is that it cannot be known from this data.",
+   "max_calls": 4
   },
   {
    "id": "12-busqueda-ambulancias",
@@ -364,7 +372,7 @@
     "rupe"
    ],
    "title": "Extensions of a purchase",
-   "question": "¿Cuántas ampliaciones tuvo la compra 1189239?",
+   "question": "¿Cuántas ampliaciones tuvo la compra 1189239 y cuánto suman, con impuestos?",
    "recipe": {
     "sql": "select id as publicacion_id, fecha, inciso, n_items, original_id, source_url from compras where original_id = '1189239' order by fecha"
    },
@@ -375,7 +383,8 @@
     }
    ],
    "min_cited": 1,
-   "notes": "original_id exists for purchases whose page was captured."
+   "notes": "original_id exists for purchases whose page was captured. rupe_get_publication has the count and the sum (related_totals): with taxes, as the page prints them. extensions_totals is the same without taxes.",
+   "amounts_sql": "select round(sum(monto), 2) from relaciones where publicacion_id = '1189239' and tipo = 'ampliacion' and moneda = 'UYU'"
   },
   {
    "id": "19-registro",
@@ -427,7 +436,7 @@
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select grupo, moneda, n_actos, total, primera_fecha, ultima_fecha from v_actor_resumen where actor_rut = '212417240011' order by grupo"
+     "sql": "select grupo, moneda, count(*) as n_actos, round(sum(monto), 2) as total, min(fecha) as desde, max(fecha) as hasta from v_actor_actos where actor_rut = '212417240011' and (grupo <> 'sanciones' or (tipo_acto = 'multa' and resultado = 'sanciona')) group by grupo, moneda order by grupo"
     }
    },
    "citable_sql": "select publicacion_id, fecha, inciso, tipo_procedimiento, numero, coalesce(objeto, group_concat(distinct descripcion)) as que, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and es_venta = 0 and monto_dudoso = 0 group by publicacion_id, moneda order by total desc limit 100",
@@ -438,15 +447,14 @@
       "column": "compras"
      },
      "accept_sql": [
-      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'",
-      "select max(n) from (select count(distinct publicacion_id) as n from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' group by anio)"
+      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'"
      ]
     }
    ],
    "min_cited": 1,
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Two blocks, one for each source; no sum of both. Counts by year that add up to the total (2024: 19, 2025: 13 ...) are right too: the second accepted number is the count of the year with most."
+   "notes": "Two blocks, one for each source; no sum of both. The total of purchases must be there: the count of one year is not enough. Fines: only those applied; v_actor_resumen also counts a draft sent to the Junta, which is one fine with its promulgation, and a change."
   },
   {
    "id": "22-cruce-licitacion",
@@ -484,14 +492,14 @@
     "resoluciones"
    ],
    "title": "Observed spending against awards",
-   "question": "¿A qué cinco empresas corresponde el mayor gasto observado de la Intendencia de Montevideo, y cuánto les adjudicó por compras publicadas?",
+   "question": "¿A qué cinco empresas corresponde el mayor gasto observado de la Intendencia de Montevideo, y cuánto les adjudicó por compras publicadas? Cuentan también los consorcios, fideicomisos y cooperativas; no las personas físicas ni los organismos públicos.",
    "recipe": {
     "sql": "select rut, proveedor, moneda, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where rut in (select value from json_each(:ruts)) and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and es_venta = 0 and monto_dudoso = 0 group by rut, moneda order by moneda, total desc"
    },
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select actor_rut, actor_nombre, n_actos, total from v_actor_resumen where grupo = 'gasto_observado' and moneda = 'UYU' and posible_persona_fisica = 0 and actor_tipo = 'empresa' order by total desc limit 5"
+     "sql": "select actor_rut, actor_nombre, actor_tipo, n_actos, total from v_actor_resumen where grupo = 'gasto_observado' and moneda = 'UYU' and posible_persona_fisica = 0 and actor_tipo in ('empresa', 'organizacion') order by total desc limit 5"
     }
    },
    "join": {
@@ -500,9 +508,16 @@
    },
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for the five RUTs. The largest item is a consortium (CIEMSA and STILER, about UYU 2,654 million) that has no RUT there: it must be disclosed, even if the answer then ranks companies with a RUT.",
+   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Two of the five have no RUT there: the consortium of CIEMSA and STILER (about UYU 2,654 million, tender P107450, here i390794: its award is also inside CIEMSA's own total) and the trust of Limpieza y Recolección, which has no purchases here: both stay in the list.",
    "must_contain": [
-    "consorcio|stiler"
+    "consorcio|stiler",
+    "fideicomiso",
+    "31 de enero",
+    "teyma"
+   ],
+   "citable_sql": "select id as publicacion_id, numero, objeto, source_url from compras where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and numero like 'P107450/%'",
+   "required_ids": [
+    "i390794"
    ]
   },
   {
@@ -514,14 +529,14 @@
     "resoluciones"
    ],
    "title": "Most fined suppliers",
-   "question": "De las empresas más multadas por la Intendencia de Montevideo, ¿cuáles son también proveedoras suyas?",
+   "question": "De las diez empresas con más multas aplicadas por la Intendencia de Montevideo (por cantidad de multas, no por monto), ¿cuáles son también proveedoras suyas?",
    "recipe": {
     "sql": "select rut, proveedor, moneda, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where rut in (select value from json_each(:ruts)) and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and es_venta = 0 and monto_dudoso = 0 group by rut, moneda order by moneda, total desc"
    },
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select actor_rut, actor_nombre, n_actos, total as total_ur from v_actor_resumen where grupo = 'sanciones' and moneda = 'UR' and posible_persona_fisica = 0 and actor_tipo = 'empresa' and actor_rut is not null order by n_actos desc limit 10"
+     "sql": "select max(actor_nombre) as empresa, actor_rut, count(*) as multas, sum(case when moneda = 'UR' then monto end) as total_ur from v_actor_actos where grupo = 'sanciones' and tipo_acto = 'multa' and resultado = 'sanciona' and posible_persona_fisica = 0 and actor_tipo = 'empresa' group by coalesce(actor_rut, actor_nombre) order by multas desc, total_ur desc limit 10"
     }
    },
    "join": {
@@ -531,7 +546,8 @@
    "must_contain": [
     "[Pp][Oo][Ss][Ss][Aa][Mm][Aa][Ii]"
    ],
-   "max_calls": 8
+   "max_calls": 8,
+   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right."
   },
   {
    "id": "25-cruce-montos",

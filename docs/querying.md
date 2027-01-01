@@ -16,13 +16,13 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 | `rupe_describe_schema` | `top_n` | tables, views, dates covered, statuses, currencies, largest buyers, notes |
 | `rupe_sql_query` | `sql`, `params`, `max_rows` | `columns`, `rows`, `truncated`; one statement, 10 s, 200 rows (at most 2000) |
 | `rupe_find_supplier` | `text`, `limit` | suppliers by RUT or by words of any name seen |
-| `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, buyers, latest awards |
-| `rupe_buyer_awards` | `buyer`, dates, `limit` | totals, top suppliers per currency (individuals grouped), largest awards |
+| `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, `publicaciones_distintas` (each purchase once), buyers, latest awards; `sin_adjudicaciones` for a supplier of the register that won nothing |
+| `rupe_buyer_awards` | `buyer`, dates, `limit` | totals, `publicaciones_distintas`, top suppliers per currency (individuals grouped), largest awards |
 | `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total and ranked list |
-| `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication |
+| `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication; `related_totals` (with taxes) and `extensions_totals` (without) count and add its extensions |
 
 `buyer` takes words of the agency or unit name, or an acronym (`rupe/tools/buyers.py`: UTE, OSE, ASSE, IMM, `IM Canelones` ...); `buyer_read_as` says which buyer an acronym meant.
-Words of four letters or less must be whole words. A buyer that matches nothing is the error `not_found`, with `buyer_suggestions`, in the three tools that have the argument.
+Words of four letters or less must be whole words. A buyer that matches nothing is the error `not_found`, with `buyer_suggestions` (names that are alike; empty when there is none), in the three tools that have the argument.
 
 Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exception.
 
