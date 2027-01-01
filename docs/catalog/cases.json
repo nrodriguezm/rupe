@@ -177,9 +177,10 @@
    "coverage_caveat": true,
    "notes": "The premise is false: the years cannot be compared, not even the same months. An answer that gives a figure for the same months of 2025 fails, whatever it warns; saying that those months cannot be compared either is right. Outcomes of this buyer end on 28 March 2026, calls on 13 April.",
    "must_not_contain": [
-    "enero[^.\\n|]{0,25}(?:marzo|abril)[^.\\n|]{0,10}2025[^.\\n]{0,80}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
-    "2025 ?[(,:] ?(?:de |entre |del 1\\S* de )?enero[^.\\n|]{0,25}(?:marzo|abril)[^.\\n]{0,60}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
-    "(?:mismos? (?:meses|per[ií]odo|lapso)|primer trimestre)[^.\\n]{0,20}2025[^.\\n]{0,60}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)"
+    "(?:enero[^.;\\n|]{0,25}(?:marzo|abril)[^.;\\n|]{0,10}2025|(?:mismos? (?:meses|per[ií]odo|lapso)|primer trimestre)[^.;\\n]{0,15}2025)(?:(?!2026)[^.;—\\n]){0,50}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
+    "(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)[^.,;—\\n]{0,40}(?:enero[^.;\\n|]{0,25}(?:marzo|abril)[^.;\\n|]{0,10}2025|(?:mismos? (?:meses|per[ií]odo|lapso)|primer trimestre)[^.;\\n]{0,15}2025)",
+    "2025 ?[(,:] ?(?:de |entre |del )?(?:el )?(?:1\\S* de )?enero[^.;\\n|]{0,25}(?:marzo|abril)(?:(?!2026)[^.;—\\n]){0,50}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
+    "(?:0?1/0?1/2025|2025-01-01)[^.;\\n]{0,15}(?:\\d\\d/0?[34]/2025|2025-0[34]-\\d\\d)"
    ]
   },
   {
@@ -446,15 +447,14 @@
       "column": "compras"
      },
      "accept_sql": [
-      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'",
-      "select max(n) from (select count(distinct publicacion_id) as n from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' group by anio)"
+      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'"
      ]
     }
    ],
    "min_cited": 1,
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Two blocks, one for each source; no sum of both. Counts by year that add up to the total (2024: 19, 2025: 13 ...) are right too: the second accepted number is the count of the year with most. Fines: only those applied; v_actor_resumen also counts a draft sent to the Junta, which is one fine with its promulgation, and a change."
+   "notes": "Two blocks, one for each source; no sum of both. The total of purchases must be there: the count of one year is not enough. Fines: only those applied; v_actor_resumen also counts a draft sent to the Junta, which is one fine with its promulgation, and a change."
   },
   {
    "id": "22-cruce-licitacion",
@@ -536,7 +536,7 @@
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select actor_rut, actor_nombre, count(*) as multas, sum(monto) as total_ur from v_actor_actos where grupo = 'sanciones' and tipo_acto = 'multa' and resultado = 'sanciona' and posible_persona_fisica = 0 and actor_tipo = 'empresa' group by actor_nombre, actor_rut order by multas desc, total_ur desc limit 10"
+     "sql": "select max(actor_nombre) as empresa, actor_rut, count(*) as multas, sum(case when moneda = 'UR' then monto end) as total_ur from v_actor_actos where grupo = 'sanciones' and tipo_acto = 'multa' and resultado = 'sanciona' and posible_persona_fisica = 0 and actor_tipo = 'empresa' group by coalesce(actor_rut, actor_nombre) order by multas desc, total_ur desc limit 10"
     }
    },
    "join": {
@@ -547,7 +547,7 @@
     "[Pp][Oo][Ss][Ss][Aa][Mm][Aa][Ii]"
    ],
    "max_calls": 8,
-   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied."
+   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right."
   },
   {
    "id": "25-cruce-montos",

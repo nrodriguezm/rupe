@@ -5,7 +5,7 @@ import pytest
 
 from rupe.jobs import suppliers
 from rupe.tools import buyers, call_tool, core
-from rupe.transforms.documentos import posible_persona_fisica
+from rupe.transforms.documentos import posible_persona_fisica, rut_valido
 from rupe.transforms.normalize import unir_iniciales
 
 ROWS = [*((name, name) for name in sorted({v for k, v in buyers.ALIASES.values() if k == "inciso_norm"})),
@@ -92,6 +92,11 @@ def test_nonsense_gets_no_suggestions(state, text):
     error = call_tool("rupe_buyer_awards", {"buyer": text})["error"]
     assert error["type"] == "not_found" and error["buyer_suggestions"] == []
     assert "did you mean" not in error["hint"] and "select distinct inciso_norm, unidad_norm from compras" in error["hint"]
+
+
+def test_most_letters_alike_without_a_shared_word(state):
+    """No word of the text is a word of a name, nor nearly one: the whole does it."""
+    assert "UCC - ASSE" in call_tool("rupe_buyer_awards", {"buyer": "ucc asses"})["error"]["buyer_suggestions"]
 
 
 def test_a_misspelled_word_is_still_suggested(state):
@@ -210,8 +215,25 @@ def test_registered_without_awards(database):
     assert several["type"] == "ambiguous" and [c["rut"] for c in several["candidates"]] == ["219999990057", "219999990024"]
     for arguments in ({"name": "irreal inexistente"}, {"name": "..."}, {"name": "  "}, {"rut": "219999990040"}):
         assert call_tool("rupe_supplier_awards", arguments)["error"]["type"] == "not_found", arguments
+    person = call_tool("rupe_supplier_awards", {"rut": "219999990032"})["supplier"]      # a RUT is public, and rupe_sql_query gives it too
+    assert person["posible_persona_fisica"] == 1 and person["rut_valido"] == rut_valido("219999990032") and result["supplier"]["rut_valido"] == 1
     assert "register has none" in call_tool("rupe_supplier_awards", {"rut": "219999990040"})["error"]["message"]
     assert call_tool("rupe_supplier_awards", {"proveedor_id": 999999})["error"]["type"] == "not_found"
+
+
+def test_without_awards_is_not_said_of_a_filter(database):
+    empty = call_tool("rupe_supplier_awards", {"rut": "219999990016", "date_from": "2026-12-01"})
+    assert empty["awards"] == [] and "sin_adjudicaciones" not in empty and empty["publicaciones_distintas"]["total"] == 0
+    took_part = database.execute("select id from proveedores where n_adjudicaciones = 0 and n_participaciones > 0 limit 1").fetchone()[0]
+    assert "took part" in call_tool("rupe_supplier_awards", {"proveedor_id": took_part})["sin_adjudicaciones"]
+    assert call_tool("rupe_supplier_awards", {"rut": "219999990040"})["error"]["message"] == "no supplier matches"       # no register loaded
+
+
+def test_the_hint_for_a_client_without_describe_schema(database):
+    for sql in ("select * from nada", "select nada"):
+        hint = call_tool("rupe_sql_query", {"sql": sql})["error"]["hint"]
+        assert "Without that tool: compras, v_adjudicaciones" in hint and "pragma table_info(compras)" in hint
+    assert "error" not in call_tool("rupe_sql_query", {"sql": "pragma table_info(compras)"})
 
 
 @pytest.mark.parametrize("sql, hint", [

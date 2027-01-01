@@ -56,7 +56,7 @@ def words(sql):
 
 def documented(line_start):
     """{table: the words in code of its line}, for the lines that list columns."""
-    return {name: words(" ".join(re.findall(r"`([^`]*)`", rest))) for name, rest in re.findall(line_start, TEXT, re.M)}
+    return {name: words(" ".join(re.findall(r"`([^`]*)`", re.split(r"[.:] ?no `", rest, flags=re.I)[0]))) for name, rest in re.findall(line_start, TEXT, re.M)}
 
 
 HERE = documented(r"^\*\*`(\w+)`\*\*(.*)$")
@@ -92,11 +92,11 @@ def test_every_column_used_is_in_the_file(database, sql):
         assert columns <= set().union(*(HERE[t] for t in tables)), table
 
 
-SQL_WORDS = set("select from where and or in is not null group by order desc asc limit as count sum min max round like distinct".split())
+SQL_WORDS = set("select coalesce case when then end from where and or in is not null group by order desc asc limit as count sum min max round like distinct".split())
 
 
 @pytest.mark.parametrize("sql", [*(c["recipe_resoluciones"]["arguments"]["sql"] for c in CASES if "recipe_resoluciones" in c),
-                                 *re.findall(r"`(select [^`]* from v_act[^`]*)`", TEXT)])
+                                 *re.findall(r"`(select [^`]* from v_\w+ [^`]*)`", TEXT)])
 def test_every_column_of_the_other_source_is_in_the_file(sql):
     view = re.search(r" from (\w+)", sql)[1]
     assert words(sql) - SQL_WORDS - set(re.findall(r" as (\w+)", sql)) - {view} <= THERE[view]
@@ -104,9 +104,20 @@ def test_every_column_of_the_other_source_is_in_the_file(sql):
         assert view == "v_actor_actos" and "resultado = 'sanciona'" in sql
 
 
-SAME_MONTHS = ["Entre enero y marzo de 2025 fueron UYU 1.200 millones", "| Enero–marzo 2025 | 1.200.345.678 |", "En los mismos meses de 2025 adjudicó $ 1.200 millones",
+def test_the_columns_that_are_not_there_are_not_documented():
+    assert set(THERE) == {"v_actor_actos", "v_actor_resumen", "v_actos", "v_adjudicaciones"}
+    assert not {"motivo", "licitacion"} & THERE["v_actor_actos"] and not any("actor_rut" in THERE[v] for v in ("v_actos", "v_adjudicaciones"))
+    assert "motivo" in THERE["v_actos"] and "source_url" in THERE["v_adjudicaciones"]
+
+
+SAME_MONTHS = ["Adjudicó UYU 1.200 millones entre enero y marzo de 2025", "Bajó un 85% respecto a los mismos meses de 2025", "01/01/2025 al 28/03/2025: UYU 1.200 millones",
+               "2025 (1 de enero a 28 de marzo): UYU 1.200 millones", "2025 (del 1 de enero al 28 de marzo): UYU 1.200 millones",
+               "Entre enero y marzo de 2025 fueron UYU 1.200 millones", "| Enero–marzo 2025 | 1.200.345.678 |", "En los mismos meses de 2025 adjudicó $ 1.200 millones",
                "2025 (enero a marzo): UYU 1.000 millones", "Primer trimestre de 2025: 1.234 millones"]
-WHOLE_YEAR = ["2025: UYU 5.900 millones. 2026 es parcial: hasta el 28 de marzo de 2026 suma UYU 120 millones.", "En 2026 (enero a marzo) adjudicó UYU 120.000.000",
+WHOLE_YEAR = ["No se pueden comparar ni siquiera los mismos meses de 2025; en 2025 adjudicó UYU 5.900 millones.",
+              "No corresponde comparar enero a marzo de 2025 con 2026, que suma UYU 120 millones parciales.",
+              "En 2025 adjudicó UYU 5.900 millones, y no se muestra el corte a los mismos meses de 2025.",
+              "2025: UYU 5.900 millones. 2026 es parcial: hasta el 28 de marzo de 2026 suma UYU 120 millones.", "En 2026 (enero a marzo) adjudicó UYU 120.000.000",
               "No se pueden comparar, ni siquiera los mismos meses de 2025. En 2025 adjudicó UYU 5.900 millones."]
 
 
