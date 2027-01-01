@@ -1,0 +1,105 @@
+"""Which buyer a question means: acronyms, whole words for short terms, and a list of near names when nothing matches."""
+from __future__ import annotations
+
+import difflib
+import re
+
+from rupe.transforms.normalize import norm, unir_iniciales
+
+# Acronym -> inciso_norm. Only the ones that denote a single buyer here.
+_INCISOS = {
+    "ADMINISTRACION NACIONAL DE USINAS Y TRASMISIONES ELECTRICAS": "UTE",
+    "ADMINISTRACION DE LAS OBRAS SANITARIAS DEL ESTADO": "OSE",
+    "ADMINISTRACION NACIONAL DE COMBUSTIBLE, ALCOHOL Y PORTLAND": "ANCAP",
+    "ADMINISTRACION NACIONAL DE TELECOMUNICACIONES": "ANTEL",
+    "ADMINISTRACION DE SERVICIOS DE SALUD DEL ESTADO": "ASSE",
+    "ADMINISTRACION NACIONAL DE PUERTOS": "ANP",
+    "ADMINISTRACION DE LOS FERROCARRILES DEL ESTADO": "AFE",
+    "ADMINISTRACION NACIONAL DE EDUCACION PUBLICA": "ANEP",
+    "AGENCIA NACIONAL DE VIVIENDA": "ANV",
+    "BANCO DE PREVISION SOCIAL": "BPS",
+    "BANCO DE LA REPUBLICA DEL URUGUAY": "BROU",
+    "BANCO DE SEGUROS DEL ESTADO": "BSE",
+    "BANCO CENTRAL DEL URUGUAY": "BCU",
+    "BANCO HIPOTECARIO DEL URUGUAY": "BHU",
+    "FISCALIA GENERAL DE LA NACION": "FGN",
+    "INSTITUTO DEL NINO Y ADOLESCENTE DEL URUGUAY": "INAU",
+    "INSTITUTO NACIONAL DE INCLUSION SOCIAL ADOLESCENTE": "INISA",
+    "INSTITUTO NACIONAL DE CARNES": "INAC",
+    "INSTITUTO URUGUAYO DE METEOROLOGIA": "INUMET",
+    "INTENDENCIA DE MONTEVIDEO": "IMM IM",
+    "JUNTA DE TRANSPARENCIA Y ETICA PUBLICA": "JUTEP",
+    "MINISTERIO DE AMBIENTE": "MA",
+    "MINISTERIO DE DEFENSA NACIONAL": "MDN",
+    "MINISTERIO DE DESARROLLO SOCIAL": "MIDES",
+    "MINISTERIO DE ECONOMIA Y FINANZAS": "MEF",
+    "MINISTERIO DE EDUCACION Y CULTURA": "MEC",
+    "MINISTERIO DE GANADERIA, AGRICULTURA Y PESCA": "MGAP",
+    "MINISTERIO DE INDUSTRIA, ENERGIA Y MINERIA": "MIEM",
+    "MINISTERIO DE RELACIONES EXTERIORES": "MRREE MRE",
+    "MINISTERIO DE SALUD PUBLICA": "MSP",
+    "MINISTERIO DE TRABAJO Y SEGURIDAD SOCIAL": "MTSS",
+    "MINISTERIO DE TRANSPORTE Y OBRAS PUBLICAS": "MTOP",
+    "MINISTERIO DE TURISMO": "MINTUR",
+    "MINISTERIO DE VIVIENDA Y ORDENAMIENTO TERRITORIAL": "MVOT MVOTMA",
+    "MINISTERIO DEL INTERIOR": "MI",
+    "TRIBUNAL DE LO CONTENCIOSO ADMINISTRATIVO": "TCA",
+    "UNIDAD REGULADORA DE SERVICIOS DE COMUNICACIONES": "URSEC",
+    "UNIDAD REGULADORA DE SERVICIOS DE ENERGIA Y AGUA": "URSEA",
+    "UNIVERSIDAD DE LA REPUBLICA": "UDELAR",
+    "UNIVERSIDAD TECNOLOGICA DEL URUGUAY": "UTEC",
+}
+_UNIDADES = {"DIRECCION GENERAL IMPOSITIVA": "DGI", "OFICINA DE PLANEAMIENTO Y PRESUPUESTO": "OPP",
+             "AGEN.P/DES.DEL GOB.DE GEST.ELECTR.Y SOC.INFORM.Y DEL CONOC.": "AGESIC"}
+ALIASES = {a: (column, name) for column, names in (("inciso_norm", _INCISOS), ("unidad_norm", _UNIDADES))
+           for name, acronyms in names.items() for a in acronyms.split()}
+_DEPARTAMENTOS = ("ARTIGAS", "CANELONES", "CERRO LARGO", "COLONIA", "DURAZNO", "FLORES", "FLORIDA", "LAVALLEJA", "MALDONADO", "MONTEVIDEO", "PAYSANDU",
+                  "RIO NEGRO", "RIVERA", "ROCHA", "SALTO", "SAN JOSE", "SORIANO", "TACUAREMBO", "TREINTA Y TRES")
+_INTENDENCIA = re.compile(rf"(?:IMM?|INTENDENCIA(?: MUNICIPAL| DEPARTAMENTAL)?)(?: DE)? ({'|'.join(_DEPARTAMENTOS)})")
+SHORT = 4                                    # a term this short must be a whole word: OSE is not in SAN JOSE
+# the names with a space instead of each mark, and one at each end
+_WORDS = "' ' || {column} || ' '"
+for _mark in ".,-()/":
+    _WORDS = f"replace({_WORDS}, '{_mark}', ' ')"
+
+
+def named(text: str) -> tuple[str, str] | None:
+    """(column, value) when the text is an acronym or an intendencia."""
+    key = " ".join(re.sub(r"[^A-Z0-9]+", " ", unir_iniciales(text)).split())
+    key = re.sub(r"^(?:LA|EL) ", "", key)
+    if found := _INTENDENCIA.fullmatch(key):
+        return "inciso_norm", f"INTENDENCIA DE {found[1]}"
+    return ALIASES.get(key)
+
+
+def condition(text: str, prefix: str = "") -> tuple[str, list, str | None]:
+    """SQL for the buyers that `text` means, its parameters, and the name it was read as (None when it is a search by words)."""
+    full = f"({prefix}inciso_norm || ' ' || {prefix}unidad_norm)"
+    if found := named(text):
+        return f"{prefix}{found[0]} = ?", [found[1]], found[1]
+    parts, params = [], []
+    for word in dict.fromkeys(norm(text).split()):
+        bare = word.strip(".,;:()\"'")
+        alias = ALIASES.get(bare.replace(".", ""))
+        if alias:                                 # 'hospital maciel asse'
+            parts.append(f"({prefix}{alias[0]} = ? or instr({_WORDS.format(column=full)}, ?) > 0)")
+            params += [alias[1], f" {bare} "]
+        elif 0 < len(bare) <= SHORT:
+            parts.append(f"instr({_WORDS.format(column=full)}, ?) > 0")
+            params.append(f" {bare} ")
+        elif bare:
+            parts.append(f"instr({full}, ?) > 0")
+            params.append(bare)
+    return " and ".join(parts), params, None
+
+
+def near(conn, text: str, n: int = 6) -> list[str]:
+    """Names of buyers that look like the text, for the error message."""
+    key = norm(text)[:200]
+    if len(key) <= SHORT + 2 and (close := difflib.get_close_matches(key, ALIASES, n, 0.6)):
+        return [f"{a} ({ALIASES[a][1]})" for a in close]
+    names = [r[0] for r in conn.execute("select distinct inciso_norm from compras where inciso_norm is not null")]
+    words = [w for w in re.findall(r"\w+", key) if len(w) > SHORT]
+    scored = sorted(names, key=lambda name: (-sum(w in name or bool(difflib.get_close_matches(w, re.findall(r"\w+", name), 1, 0.8)) for w in words),
+                                             -difflib.SequenceMatcher(None, key, name).ratio(), name))
+    return scored[:n]

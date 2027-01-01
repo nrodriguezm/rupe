@@ -21,6 +21,9 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 | `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total and ranked list |
 | `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication |
 
+`buyer` takes words of the agency or unit name, or an acronym (`rupe/tools/buyers.py`: UTE, OSE, ASSE, IMM, `IM Canelones` ...); `buyer_read_as` says which buyer an acronym meant.
+Words of four letters or less must be whole words. A buyer that matches nothing is the error `not_found`, with `buyer_suggestions`, in the three tools that have the argument.
+
 Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exception.
 
 Every tool reads both sources, each publication once. Totals are `total_sin_impuestos`; `total_con_impuestos` is null unless every line has it.
@@ -50,10 +53,13 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
 
 | | Files | Pages |
 |---|---|---|
+| 2022 | every outcome: 103,683 | none |
+| 2023 | 101,737 outcomes; **none from 10 to 31 October**, which the file lacks | none |
 | 2024, 2025 | every outcome: 134,916 and 110,063 | only purchases with a published call: 30,861 and 30,648 outcomes |
 | 2026 | none yet | the same, until 2026-04-13 |
 
-**Totals of 2026 are partial and cannot be compared with 2024 or 2025.** The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
+**Totals of 2026 are partial and cannot be compared with other years, not even month by month:** outcomes end before calls, on a different day for each buyer
+(`coverage.ultimo_resultado_del_comprador`). Totals of 2023 are a minimum. The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
 
 ## The RUPE register
 
@@ -74,6 +80,8 @@ loaded), locality, department, status. The file does not say what kind of number
 
 | Year | Award RUTs | in the register | of the UYU awarded | of the USD awarded |
 |---|---|---|---|---|
+| 2022 | 9,178 | 99.6 % | 98.1 % | 22.2 % |
+| 2023 | 9,560 | 99.6 % | 97.0 % | 29.5 % |
 | 2024 | 10,806 | 99.4 % | 99.0 % | 29.0 % |
 | 2025 | 10,017 | 99.6 % | 99.4 % | 37.0 % |
 | 2026 (partial) | 1,866 | 100 % | 99.98 % | 98.5 % |
@@ -83,18 +91,19 @@ What is missing from the amounts is foreign companies (ANCAP buys its crude oil 
 ## Reading the money
 
 1. Group by `moneda`. Never add currencies. An unknown label of the source is kept as it is (`UAR`).
-2. Use `monto_sin_impuestos`. `monto_con_impuestos` is null for lines of the files: a sum of it is not a total. Do not add taxes by estimate: the rate varies (22 %, 10 %, none).
+2. Use `monto_sin_impuestos`. With taxes: `compras.monto_total` and its copy `monto_total_con_impuestos`, `relaciones.monto`, and `suma_items`. `monto_con_impuestos` is null for lines of the files: a sum of it is not a total. Do not add taxes by estimate: the rate varies (22 %, 10 %, none).
 3. `moneda_inferida = 1`: the file gives no currency; it is shown as USD because 99.9 % of such lines are USD on the pages. `moneda = 'UYI'` is UR **or** UI: the file does not tell.
 4. `es_venta = 1` is the state selling, letting or granting a concession: negative prices, income. The yearly views and the tools leave it out.
-5. `monto_dudoso = 1` is a line of UYU 3,000 million or more, without taxes (100 million USD / EUR). There are nine: seven of UTE, one of ANCAP and one of a hospital service.
-   A total typed as a quantity or a price is the likely reason. They are kept, counted in `lineas_dudosas`, and dominate any total that
+5. `monto_dudoso = 1` is a line of UYU 3,000 million or more, without taxes (150 million USD / EUR). There are 15, listed in [bulk.md](bulk.md).
+   A total typed as a quantity or a price is the usual reason; two purchases of gas oil by UTE in 2023 may be real. They are kept, counted in `lineas_dudosas`, and dominate any total that
    includes them. Quote the total without them and say so.
 6. Smaller errors are not marked: look at the largest lines behind a total. `i410825` (OSE, 2024) is UYU 30,266 million with many repeated lines, a third of that year.
+   Repeated lines are not marked: in most purchases they are separate lots, places or years.
 7. Contracts of several years are published whole, on one date. A yearly total is what was awarded that year, not what was spent.
 8. `cuadra = 0`: the lines of the page do not add up to the total it prints (29 pages; both are
    stored as printed). `cuadra` is null when it cannot be told (lines in several currencies, or lines missing, or lines of a file).
 9. `lineas_faltantes = 1`: the last lines are missing (the site shows 100 per page) and no file has them.
-10. Outcomes with a total but no lines (`n_items = 0`, 1,110 of 1,114 of ANTEL): neither source names the supplier. Use `compras.monto_total`.
+10. Outcomes with a total but no lines (`n_items = 0`, 2,226 of 2,344 of ANTEL): neither source names the supplier. Use `compras.monto_total`.
 11. Extensions are in the totals, as publications of their own, in the years with a file. Never add `relaciones.monto`, which is the same money.
 12. Some 540 lines of the pages have no quantity and so no amount.
 

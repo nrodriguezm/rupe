@@ -12,6 +12,12 @@ Which source wins (docs/bulk.md):
 """
 from __future__ import annotations
 
+import json
+from datetime import date, timedelta
+
+# Days in a row without one outcome that no holiday explains: the longest in the good files is 4 (Easter). That of 2023 lacks 10 to 31 October.
+HUECO_DIAS = 7
+
 _COMPRADORES = """
     insert into ocds_compradores (codigo, nombre, inciso, unidad_ejecutora, n_paginas)
     with codigos as (select comprador_cod as codigo, max(comprador) as nombre from
@@ -93,6 +99,16 @@ _ARTICULOS = """
       join compras c on c.id = x.publicacion_id and 'archivo' in (c.fuente, c.fuente_lineas) where x.descripcion is not null group by 1, 2) group by 1"""
 
 
+def _huecos(conn) -> None:
+    """Write in ocds_archivos the stretches of each yearly file without any outcome: that year is not complete."""
+    for anio in [r[0] for r in conn.execute("select distinct anio from ocds_archivos where tipo = 'zip'")]:
+        days = [date.fromisoformat(r[0]) for r in conn.execute(
+            "select distinct fecha from ocds_resultados where archivo_anio = ? and anio = ? order by 1", (anio, anio))]
+        marks = [date(anio - 1, 12, 31), *days, date(anio + 1, 1, 1)]
+        gaps = [[(a + timedelta(days=1)).isoformat(), (b - timedelta(days=1)).isoformat()] for a, b in zip(marks, marks[1:]) if (b - a).days - 1 > HUECO_DIAS]
+        conn.execute("update ocds_archivos set huecos = ? where tipo = 'zip' and anio = ?", (json.dumps(gaps) if gaps else None, anio))
+
+
 def build(conn) -> dict:
     """Rebuild everything in one transaction. Same input, same result."""
     from rupe import settings
@@ -101,6 +117,7 @@ def build(conn) -> dict:
     for table in ("fuentes", "originales", "textos"):
         conn.execute(f"drop table if exists temp.{table}")
     conn.execute("begin immediate")
+    _huecos(conn)
     conn.execute("delete from ocds_compradores")
     conn.execute(_COMPRADORES)
     conn.execute(_FUENTES)
@@ -112,6 +129,7 @@ def build(conn) -> dict:
     conn.execute("delete from compras")
     conn.execute(_PAGINAS)
     conn.execute(_ARCHIVOS, (settings.SOURCE_URL.format(id=""),))
+    conn.execute("update compras set monto_total_con_impuestos = monto_total where monto_total is not null")
     conn.execute(_ARTICULOS)
     conn.execute("create unique index temp.textos_id on textos(id)")
     conn.execute("update compras set articulos = (select substr(replace(items, char(10), '; '), 1, 300) from temp.textos t where t.id = compras.id) "

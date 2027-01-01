@@ -2,11 +2,12 @@
 import json
 import sqlite3
 import zipfile
+from datetime import date, timedelta
 
 import pytest
 
 from rupe import cli, db, settings
-from rupe.jobs import bulk, replay, suppliers
+from rupe.jobs import bulk, replay, suppliers, unify
 from rupe.tools import call_tool
 from rupe.transforms.documentos import documento_ocds
 
@@ -71,7 +72,8 @@ def awards():
 
 
 @pytest.fixture
-def both(database, tmp_path, awards):
+def both(database, tmp_path, awards, monkeypatch):
+    monkeypatch.setattr(unify, "HUECO_DIAS", 400)        # the files of these tests have a handful of days
     path = make_zip(tmp_path / "ocds-2024.zip", awards, [call("800004"), call("800006"), call("800007", status="cancelled")])
     assert cli.main(["bulk", "--zip", str(path), "--source-url", "https://example.org/z.zip", "--downloaded", "2027-01-01"]) == 0
     return database
@@ -337,3 +339,51 @@ def test_a_page_completed_by_the_file(both, tmp_path):
 
 def test_a_rut_as_short_as_an_identity_card_is_not_readable():
     assert documento_ocds("R/99999999") == ("OTRO", "99999999") and documento_ocds("R/9999999999")[0] == "RUT"
+
+
+def daily(year, skip=()):
+    """One award per week, except in the months of `skip`."""
+    days = (date(year, 1, 1) + timedelta(days=7 * n + 1) for n in range(52))
+    return [award(f"7{n:05}", (FERRETERIA, [line(1, "MARTILLO IMAGINARIO", 1.0, 1.0)]), date=f"{d}T09:00:00Z") for n, d in enumerate(days) if d.month not in skip]
+
+
+def test_a_file_that_lacks_weeks_is_not_a_complete_year(database, tmp_path):
+    for year, skip in ((2022, ()), (2023, (10,))):
+        bulk.load(database, make_zip(tmp_path / f"ocds-{year}.zip", [a | {"ocid": a["ocid"] + str(year)} for a in daily(year, skip)], year=year))
+    suppliers.build(database)
+    assert rows(database, "select anio, huecos from ocds_archivos order by 1") == [(2022, None), (2023, '[["2023-09-26", "2023-11-05"]]')]
+    coverage = call_tool("rupe_supplier_awards", {"rut": "219999990016"})["coverage"]
+    assert coverage["anios_completos"] == [2022]
+    assert coverage["anios_con_huecos"] == [{"anio": 2023, "sin_resultados": [["2023-09-26", "2023-11-05"]]}]
+    assert "2023-09-26 to 2023-11-05" in coverage["aviso"] and "2024, 2026: partial" in coverage["aviso"]
+    # a file made before the end of its year
+    bulk.load(database, make_zip(tmp_path / "ocds-2022.zip", [a | {"ocid": a["ocid"] + "2022"} for a in daily(2022, (11, 12))], year=2022))
+    suppliers.build(database)
+    assert rows(database, "select huecos from ocds_archivos where anio = 2022") == [('[["2022-10-31", "2022-12-31"]]',)]
+
+
+def test_old_calls_of_a_file_do_not_widen_the_coverage(both, tmp_path):
+    old = call("800070")
+    old["date"] = "2012-11-14T09:00:00Z"
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [cancelled("800004")], [old]))
+    suppliers.build(both)
+    coverage = call_tool("rupe_search_publications", {})["coverage"]
+    assert coverage["fecha_min"][:4] == "2024" and "2012" not in coverage["aviso"]
+
+
+@pytest.mark.parametrize("currency, amount, flagged", [
+    ("UYU", 2.9e9, 0), ("UYU", 3e9, 1), ("USD", 1.23e8, 0), ("USD", 1.5e8, 1), (None, 1.5e8, 1), ("EUR", 1.5e8, 1), ("UYI", 2.9e9, 0), ("GBP", 1e12, 0)])
+def test_implausible_amounts(both, tmp_path, currency, amount, flagged):
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [award("800060", (FERRETERIA, [line(1, "PETROLEO IMAGINARIO", 2.0, amount / 2, currency=currency)]))]))
+    suppliers.build(both)
+    assert rows(both, "select monto_dudoso from v_adjudicaciones where publicacion_id = '800060'") == [(flagged,)]
+    both.execute("update adjudicaciones set cantidad = 2, precio_unitario = ?, moneda = ? where publicacion_id = '900001' and orden = 1", (amount / 2, currency or "USD"))
+    assert rows(both, "select monto_dudoso from v_adjudicaciones where publicacion_id = '900001' order by linea_id limit 1") == [(flagged,)]
+
+
+def test_repeated_lines_all_count(both, tmp_path):
+    """Equal lines are separate lots, places or years (docs/bulk.md): none is left out or marked."""
+    lines = [line(n, "LIMPIEZA FICTICIA", 12.0, 100.0) for n in range(1, 4)]
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [award("800061", (FERRETERIA, lines))]))
+    suppliers.build(both)
+    assert rows(both, "select count(*), sum(monto_sin_impuestos), sum(monto_dudoso) from v_adjudicaciones where publicacion_id = '800061'") == [(3, 3600.0, 0)]

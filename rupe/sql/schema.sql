@@ -153,7 +153,7 @@ create table if not exists relaciones (
   etiqueta        text,
   relacionada_id  text,                      -- publication id of the extension (may not be captured)
   fecha           text,
-  monto           real,
+  monto           real,                      -- with taxes
   moneda          text
 );
 create index if not exists relaciones_pub on relaciones(publicacion_id);
@@ -220,7 +220,8 @@ create table if not exists ocds_archivos (
   bytes        integer not null,
   generado     text,                         -- newest `publishedDate` of its packages
   releases     integer,
-  cargado_en   text not null default (datetime('now'))
+  cargado_en   text not null default (datetime('now')),
+  huecos       text                          -- JSON [[from, to], ...]: days of the year without any outcome, when they are many (rupe/jobs/unify.py)
 );
 
 -- One row per call. The site's id is the one of `publicaciones`.
@@ -338,7 +339,8 @@ create table if not exists compras (
   lineas_faltantes    integer not null,       -- 1 = the last lines are missing
   cuadra              integer,
   original_id         text,                   -- this is an extension or renewal of that publication
-  source_url          text not null
+  source_url          text not null,
+  monto_total_con_impuestos  real             -- monto_total under a name that says it includes taxes
 );
 create index if not exists compras_fecha on compras(fecha);
 create index if not exists compras_comprador on compras(inciso_norm, anio);
@@ -365,8 +367,10 @@ create table if not exists pipeline_runs (
 -- moneda 'UYI' (files): the file gives this one code to both UR and UI.
 -- Outcomes declared void or rejected, and short lists, may print lines: they are in v_lineas and not here.
 -- es_venta = 1: the state sells, lets or grants a concession (any line with a negative price): that money is income.
--- monto_dudoso = 1: a single line, without taxes, of UYU 3,000 million or more (100 million USD / EUR): implausible, to be checked
--- against the attached resolution. The largest plausible lines of 2024-2026 are UYU 1,858 million and USD 92 million.
+-- monto_dudoso = 1: a single line, without taxes, of UYU 3,000 million or more, or 150 million USD / EUR (a cargo of crude oil reached 123 million
+-- in 2022). To be checked against the attached resolution: most are typing errors. No limit for UR, UI and UYI: the five lines of 1,600 to 3,000
+-- million UYI look like public-private contracts of roads and a prison, which pay over many years.
+-- Lines that repeat another one are not marked: docs/bulk.md says why.
 drop view if exists v_lineas;
 create view v_lineas as
 select 'pagina' as fuente, a.id as linea_id, a.publicacion_id, a.item_nro, a.descripcion, a.caracteristicas, a.cod_articulo, a.cantidad, a.unidad,
@@ -388,7 +392,7 @@ select 'pagina' as fuente, a.id as linea_id, a.publicacion_id, p.fecha, p.anio, 
        round(a.cantidad * a.precio_unitario, 2) as monto_sin_impuestos, a.monto_total as monto_con_impuestos,
        a.moneda, 0 as moneda_inferida, a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
        (coalesce(p.tipo_procedimiento, '') like 'Venta/Arrendamiento%' or coalesce(a.precio_unitario, 0) < 0) as es_venta,
-       coalesce(abs(coalesce(a.cantidad * a.precio_unitario, a.monto_total)) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 1e8 when 'EUR' then 1e8 end, 0) as monto_dudoso,
+       coalesce(abs(coalesce(a.cantidad * a.precio_unitario, a.monto_total)) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 1.5e8 when 'EUR' then 1.5e8 end, 0) as monto_dudoso,
        p.source_url
 from adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
 where p.fuente_lineas = 'pagina' and p.estado like 'adjudicada%'
@@ -399,7 +403,7 @@ select 'archivo', a.id, a.publicacion_id, p.fecha, p.anio, p.tipo_procedimiento,
        a.monto_sin_impuestos, null,
        coalesce(a.moneda, 'USD'), a.moneda is null, a.proveedor_id, v.nombre, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
        (coalesce(p.tipo_procedimiento, '') like 'Venta/Arrendamiento%' or coalesce(a.precio_unitario, 0) < 0),
-       coalesce(abs(a.monto_sin_impuestos) >= case coalesce(a.moneda, 'USD') when 'UYU' then 3e9 when 'USD' then 1e8 when 'EUR' then 1e8 end, 0),
+       coalesce(abs(a.monto_sin_impuestos) >= case coalesce(a.moneda, 'USD') when 'UYU' then 3e9 when 'USD' then 1.5e8 when 'EUR' then 1.5e8 end, 0),
        p.source_url
 from ocds_adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
 where p.fuente_lineas = 'archivo' and p.estado like 'adjudicada%';

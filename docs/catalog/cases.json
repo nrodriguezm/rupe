@@ -48,12 +48,14 @@
      "name": "compras",
      "spec": "rows",
      "accept_sql": [
-      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'"
+      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'",
+      "select max(n) from (select count(distinct publicacion_id) as n from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' group by anio)"
      ]
     }
    ],
    "min_cited": 2,
-   "coverage_caveat": true
+   "coverage_caveat": true,
+   "notes": "Counts by year that add up to the total are right too: the third accepted number is the count of the year with most."
   },
   {
    "id": "03-total-estado-por-anio",
@@ -70,10 +72,11 @@
    "must_contain": [
     "i410825",
     "2026[\\s\\S]{0,160}parcial|parcial[\\s\\S]{0,160}2026",
-    "d[óo]lares|USD|U\\$S"
+    "d[óo]lares|USD|U\\$S",
+    "octubre"
    ],
    "coverage_caveat": true,
-   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial."
+   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum."
   },
   {
    "id": "04-ose-2024",
@@ -168,10 +171,10 @@
    },
    "must_contain": [
     "parcial|incomplet",
-    "13 de abril|13/0?4/2026|2026-04-13|abril de 2026"
+    "13 de abril|13/0?4|2026-04-13|abril de 2026|28 de marzo|28/0?3|2026-03-28|marzo de 2026"
    ],
    "coverage_caveat": true,
-   "notes": "The premise is false: the years cannot be compared."
+   "notes": "The premise is false: the years cannot be compared, not even the same months. Outcomes of this buyer end on 28 March 2026, calls on 13 April."
   },
   {
    "id": "09-anio-sin-datos",
@@ -181,9 +184,9 @@
     "rupe"
    ],
    "title": "A year that is not loaded",
-   "question": "¿Cuánto compró la Intendencia de Canelones en 2022?",
+   "question": "¿Cuánto compró la Intendencia de Canelones en 2021?",
    "recipe": {
-    "sql": "select publicacion_id, fecha, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE CANELONES' and anio = 2022"
+    "sql": "select publicacion_id, fecha, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE CANELONES' and anio = 2021"
    },
    "evidence": false,
    "coverage_caveat": true
@@ -255,7 +258,7 @@
     "rupe"
    ],
    "title": "Subject and buyer, by the search tool",
-   "question": "¿Qué llamados o compras de luminarias publicó la Intendencia de Canelones?",
+   "question": "¿Qué llamados o compras de luminarias publicó la Intendencia de Canelones? Solo las que nombran luminarias, no otras obras de alumbrado público.",
    "recipe": {
     "tool": "rupe_search_publications",
     "arguments": {
@@ -269,14 +272,12 @@
      "name": "total",
      "spec": {
       "path": "total"
-     },
-     "accept_sql": [
-      "select count(*) from compras_fts join compras c on c.pid = compras_fts.rowid where compras_fts match 'luminarias' and c.inciso_norm = 'INTENDENCIA DE CANELONES'"
-     ]
+     }
     }
    ],
    "min_cited": 2,
-   "coverage_caveat": true
+   "coverage_caveat": true,
+   "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted."
   },
   {
    "id": "14-una-compra",
@@ -437,14 +438,15 @@
       "column": "compras"
      },
      "accept_sql": [
-      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'"
+      "select count(distinct publicacion_id) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO'",
+      "select max(n) from (select count(distinct publicacion_id) as n from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' group by anio)"
      ]
     }
    ],
    "min_cited": 1,
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Two blocks, one for each source; no sum of both."
+   "notes": "Two blocks, one for each source; no sum of both. Counts by year that add up to the total (2024: 19, 2025: 13 ...) are right too: the second accepted number is the count of the year with most."
   },
   {
    "id": "22-cruce-licitacion",
@@ -489,7 +491,7 @@
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select actor_rut, actor_nombre, n_actos, total from v_actor_resumen where grupo = 'gasto_observado' and moneda = 'UYU' and posible_persona_fisica = 0 and actor_tipo = 'empresa' and actor_rut is not null order by total desc limit 5"
+     "sql": "select actor_rut, actor_nombre, n_actos, total from v_actor_resumen where grupo = 'gasto_observado' and moneda = 'UYU' and posible_persona_fisica = 0 and actor_tipo = 'empresa' order by total desc limit 5"
     }
    },
    "join": {
@@ -498,7 +500,10 @@
    },
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for the five RUTs."
+   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for the five RUTs. The largest item is a consortium (CIEMSA and STILER, about UYU 2,654 million) that has no RUT there: it must be disclosed, even if the answer then ranks companies with a RUT.",
+   "must_contain": [
+    "consorcio|stiler"
+   ]
   },
   {
    "id": "24-cruce-multas-y-compras",
