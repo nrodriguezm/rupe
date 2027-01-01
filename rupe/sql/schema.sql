@@ -344,6 +344,7 @@ create table if not exists compras (
 );
 create index if not exists compras_fecha on compras(fecha);
 create index if not exists compras_comprador on compras(inciso_norm, anio);
+create index if not exists compras_unidad on compras(inciso_norm, unidad_norm);
 create index if not exists compras_estado on compras(anio, estado);
 create index if not exists compras_original on compras(original_id);
 

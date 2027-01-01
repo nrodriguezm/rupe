@@ -53,6 +53,15 @@ def test_punctuation_in_a_buyer(state, text):
     assert found(text)[0] == {("UCC - ASSE", "UNIDAD 1 - SUR")}
 
 
+def test_a_word_of_many_units_is_one_parameter(state):
+    """The names go as one JSON value: hundreds of them pass the limit of variables of a query."""
+    state.executemany("insert into compras (id, clase, fuente, inciso, unidad_ejecutora, inciso_norm, unidad_norm, fecha, anio, estado, n_items, lineas_faltantes, source_url) "
+                      "values (?, 'llamado', 'archivo', 'X', 'X', 'ENTE INVENTADO', ?, '2026-01-01', 2026, 'llamado', 0, 0, 'https://example.org')",
+                      [(f"m{n}", f"OFICINA INVENTADA {n}") for n in range(700)])
+    state.commit()
+    assert call_tool("rupe_search_publications", {"buyer": "oficina inventada"})["total"] == 700
+
+
 def test_a_buyer_with_calls_only(state):
     state.execute("update compras set clase = 'llamado', estado = 'llamado' where inciso_norm = 'INTENDENCIA DE CANELONES'")
     state.commit()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import json
 import re
 
 from rupe.transforms.normalize import norm, unir_iniciales
@@ -57,10 +58,7 @@ _DEPARTAMENTOS = ("ARTIGAS", "CANELONES", "CERRO LARGO", "COLONIA", "DURAZNO", "
                   "RIO NEGRO", "RIVERA", "ROCHA", "SALTO", "SAN JOSE", "SORIANO", "TACUAREMBO", "TREINTA Y TRES")
 _INTENDENCIA = re.compile(rf"(?:IMM?|INTENDENCIA(?: MUNICIPAL| DEPARTAMENTAL)?)(?: DE)? ({'|'.join(_DEPARTAMENTOS)})")
 SHORT = 4                                    # a term this short must be a whole word: OSE is not in SAN JOSE
-# the names with a space instead of each mark, and one at each end
-_WORDS = "' ' || {column} || ' '"
-for _mark in ".,-()/":
-    _WORDS = f"replace({_WORDS}, '{_mark}', ' ')"
+_MARKS = re.compile(r"[.,;:()/\"'-]")
 
 
 def named(text: str) -> tuple[str, str] | None:
@@ -72,25 +70,27 @@ def named(text: str) -> tuple[str, str] | None:
     return ALIASES.get(key)
 
 
-def condition(text: str, prefix: str = "") -> tuple[str, list, str | None]:
-    """SQL for the buyers that `text` means, its parameters, and the name it was read as (None when it is a search by words)."""
-    full = f"({prefix}inciso_norm || ' ' || {prefix}unidad_norm)"
+def condition(conn, text: str, prefix: str = "") -> tuple[str | None, list, str | None]:
+    """SQL for the buyers that `text` means (None: nobody), its parameters, and the name it was read as (None when it was a search by words).
+
+    The words are compared with the few hundred names, not with every award line: that takes longer than a query may."""
     if found := named(text):
-        return f"{prefix}{found[0]} = ?", [found[1]], found[1]
-    parts, params = [], []
+        known = conn.execute(f"select 1 from compras where {found[0]} = ? limit 1", (found[1],)).fetchone()
+        return (f"{prefix}{found[0]} = ?" if known else None), [found[1]], found[1]
     key = re.sub(r"\b[A-Z](?:\.[A-Z])+\b\.?", lambda m: m[0].replace(".", ""), norm(text))      # A.S.S.E.
-    for bare in dict.fromkeys(re.sub(r"[.,;:()/\"'-]", " ", key).split()):
-        alias = ALIASES.get(bare)
-        if alias:                                 # 'hospital maciel asse'
-            parts.append(f"({prefix}{alias[0]} = ? or instr({_WORDS.format(column=full)}, ?) > 0)")
-            params += [alias[1], f" {bare} "]
-        elif 0 < len(bare) <= SHORT:
-            parts.append(f"instr({_WORDS.format(column=full)}, ?) > 0")
-            params.append(f" {bare} ")
-        elif bare:
-            parts.append(f"instr({_WORDS.format(column=full)}, ?) > 0")
-            params.append(bare)
-    return " and ".join(parts), params, None
+    words = list(dict.fromkeys(_MARKS.sub(" ", key).split()))
+
+    def means(word, inciso, unidad, full) -> bool:
+        alias = ALIASES.get(word)                 # 'hospital maciel asse'
+        if alias and alias[1] == (inciso if alias[0] == "inciso_norm" else unidad):
+            return True
+        return f" {word} " in full if alias or len(word) <= SHORT else word in full
+
+    names = [tuple(r) for r in conn.execute("select distinct inciso_norm, unidad_norm from compras where inciso_norm is not null and unidad_norm is not null")]
+    pairs = [(i, u) for i, u in names if words and all(means(w, i, u, " " + " ".join(_MARKS.sub(" ", f"{i} {u}").split()) + " ") for w in words)]
+    if not pairs:
+        return None, [], None
+    return f"({prefix}inciso_norm, {prefix}unidad_norm) in (select value ->> 0, value ->> 1 from json_each(?))", [json.dumps(pairs)], None
 
 
 def near(conn, text: str, n: int = 6) -> list[str]:

@@ -356,8 +356,8 @@ def _buyer(conn, text: str, prefix: str = "") -> tuple[str, list, str | None]:
     key = norm(text)
     if conn.execute("select 1 from compras where inciso_norm = ? limit 1", (key,)).fetchone():
         return f"{prefix}inciso_norm = ?", [key], key
-    cond, params, read_as = buyers.condition(text, prefix)
-    if not cond or not conn.execute(f"select 1 from compras {prefix.rstrip('.')} where {cond} limit 1", params).fetchone():
+    cond, params, read_as = buyers.condition(conn, text, prefix)
+    if not cond:
         names = buyers.near(conn, text)
         raise ToolError("not_found", f"no buyer matches {text!r}",
                         f"did you mean one of these? {'; '.join(names)}. Use words of the agency or unit name, e.g. 'intendencia de montevideo', or a usual acronym (UTE, OSE, ASSE, IMM); "
