@@ -13,6 +13,8 @@
 | "Todo sobre X y la Intendencia" | both: purchases from rupe, the rest from resoluciones |
 | An IMM tender by its number | both: example 3 |
 | An IMM award after 28 March 2026 | resoluciones |
+| How much the IMM awarded to X, no source named | resoluciones first (complete for 2026), then rupe, each labelled |
+| One resolution or act of the IMM (its number, its award, its text) | resoluciones only: no `rupe_*` call |
 
 An award can be in both sources: **never add amounts of one to the other.** Give each with its source; they may differ (taxes, extensions, even the supplier): report the difference, do not choose.
 
