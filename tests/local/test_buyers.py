@@ -4,12 +4,12 @@ import pytest
 from rupe.jobs import suppliers
 from rupe.tools import buyers, call_tool
 from rupe.transforms.documentos import posible_persona_fisica
-from rupe.transforms.normalize import norm, unir_iniciales
+from rupe.transforms.normalize import unir_iniciales
 
 ROWS = [*((name, name) for name in sorted({v for k, v in buyers.ALIASES.values() if k == "inciso_norm"})),
         ("PRESIDENCIA DE LA REPUBLICA", "OFICINA DE PLANEAMIENTO Y PRESUPUESTO"), ("MINISTERIO DE ECONOMIA Y FINANZAS", "DIRECCION GENERAL IMPOSITIVA"),
         ("PRESIDENCIA DE LA REPUBLICA", "AGEN.P/DES.DEL GOB.DE GEST.ELECTR.Y SOC.INFORM.Y DEL CONOC."), ("UCC - ASSE", "UCC - ASSE"),
-        ("INTENDENCIA DE SAN JOSE", "INTENDENCIA DE SAN JOSE"), ("INTENDENCIA DE CANELONES", "INTENDENCIA DE CANELONES"),
+        ("UCC - ASSE", "UNIDAD 1 - SUR"), ("INTENDENCIA DE SAN JOSE", "INTENDENCIA DE SAN JOSE"), ("INTENDENCIA DE CANELONES", "INTENDENCIA DE CANELONES"),
         ("MINISTERIO DEL INTERIOR", "JEFATURA DE POLICIA DE SAN JOSE"), ("ADMINISTRACION DE SERVICIOS DE SALUD DEL ESTADO", "HOSPITAL MACIEL")]
 
 
@@ -48,6 +48,18 @@ def test_intendencias(state, text, name):
     assert {r[0] for r in found(text)[0]} == {f"INTENDENCIA DE {name}"}
 
 
+@pytest.mark.parametrize("text", ["UNIDAD 1 - SUR", "unidad 1/sur", "UCC A.S.S.E. unidad", "ucc-asse unidad"])
+def test_punctuation_in_a_buyer(state, text):
+    assert found(text)[0] == {("UCC - ASSE", "UNIDAD 1 - SUR")}
+
+
+def test_a_buyer_with_calls_only(state):
+    state.execute("update compras set clase = 'llamado', estado = 'llamado' where inciso_norm = 'INTENDENCIA DE CANELONES'")
+    state.commit()
+    coverage = found("IM Canelones")[1]["coverage"]
+    assert coverage["ultimo_resultado_del_comprador"] is None and "None" not in coverage["aviso"] and "this buyer has none" in coverage["aviso"]
+
+
 def test_a_short_word_is_a_whole_word(state):
     assert not any("JOSE" in " ".join(r) for r in found("OSE")[0])
     assert {r[1] for r in found("san jose")[0]} == {"INTENDENCIA DE SAN JOSE", "JEFATURA DE POLICIA DE SAN JOSE"}
@@ -81,7 +93,7 @@ def test_a_supplier_by_its_initials(database):
         assert [s["rut"] for s in call_tool("rupe_find_supplier", {"text": text})["suppliers"]] == ["219999990016"], text
     nothing = call_tool("rupe_find_supplier", {"text": "marca de fantasia"})
     assert nothing["count"] == 0 and "rupe_registro" in nothing["hint"]
-    assert unir_iniciales("C.I.E.M.S.A. y Cía") == "CIEMSA Y CIA" and norm("x")
+    assert unir_iniciales("C.I.E.M.S.A. y Cía") == "CIEMSA Y CIA" and unir_iniciales("Y.P.F. S.A.") == "YPFSA"
 
 
 def test_amounts_say_their_basis(database):
@@ -91,6 +103,15 @@ def test_amounts_say_their_basis(database):
     assert pub["monto_total_con_impuestos"] == pub["monto_total"] == 1830.0 and "With taxes" in pub["note"]
     assert [(r["monto"], r["monto_con_impuestos"]) for r in pub["related"] if r["relacionada_id"] == "x"] == [(122.0, 122.0)]
     assert sum(t["total_sin_impuestos"] for t in pub["totals"]) == sum(a["monto_sin_impuestos"] for a in pub["awards"])
+    assert "minimum" not in pub["note"] and "implausible" not in pub["note"]
+    database.execute("update compras set lineas_faltantes = 1 where id = '900001'")
+    database.execute("update adjudicaciones set precio_unitario = 9e9 where publicacion_id = '900001' and orden = 1")
+    database.commit()
+    note = call_tool("rupe_get_publication", {"publicacion_id": "900001", "max_items": 1})["note"]
+    assert "totals is a minimum" in note and "implausible" in note
+    database.execute("update compras set estado = 'sin_efecto' where id = '900001'")
+    database.commit()
+    assert "not an award" in call_tool("rupe_get_publication", {"publicacion_id": "900001"})["note"]
     columns = [r[1] for r in database.execute("pragma table_info(compras)")]
     assert columns[-1] == "monto_total_con_impuestos"
     assert database.execute("select count(*) from compras where monto_total is not monto_total_con_impuestos").fetchone()[0] == 0

@@ -38,6 +38,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
                                 ("ocds_archivos", "huecos", "text"), ("compras", "monto_total_con_impuestos", "real")):
         if (cols := columns(table)) and column not in cols:
             conn.execute(f"alter table {table} add column {column} {kind}")
+            if column == "monto_total_con_impuestos":
+                conn.execute("update compras set monto_total_con_impuestos = monto_total where monto_total is not null")
     conn.commit()
 
 

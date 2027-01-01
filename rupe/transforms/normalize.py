@@ -32,7 +32,7 @@ def nombre_clave(nombre) -> str:
 def unir_iniciales(text) -> str:
     """`norm` without punctuation and with runs of initials joined: 'C.I.E.M.S.A.' = 'C I E M S A' = 'CIEMSA'."""
     words = " ".join(re.sub(r"[^A-Z0-9]+", " ", norm(text)).split())
-    return re.sub(r"\b[A-XZ](?: [A-Z])* [A-XZ]\b", lambda m: m[0].replace(" ", ""), words)      # Y at an end is the conjunction
+    return re.sub(r"(?:^Y|\b[A-XZ])(?: [A-Z])* [A-XZ]\b", lambda m: m[0].replace(" ", ""), words)      # a Y elsewhere at an end is the conjunction
 
 
 def clean(text) -> str:

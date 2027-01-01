@@ -394,8 +394,8 @@ def _coverage(conn, buyer: tuple[str, list] | None = None) -> dict:
                      + ". The totals of that year are a minimum: say so")
     if partial := [y for y in present if y not in files]:
         notes.append(f"{', '.join(map(str, partial))}: partial. Only the purchases that had a published call: direct purchases without a call, and extensions, "
-                     "are missing. In the complete years those are three of every four outcomes and most of the money. Outcomes end before calls: the last one "
-                     f"{'of this buyer ' if buyer else ''}is of {last}. Do not compare with other years, not even the same months, and say that they are partial")
+                     "are missing. In the complete years those are three of every four outcomes and most of the money. Outcomes end before calls: "
+                     + (f"the last one {'of this buyer ' if buyer else ''}is of {last}" if last else "this buyer has none here") + ". Do not compare with other years, not even the same months, and say that they are partial")
     if notes:
         out["aviso"] = ". ".join(notes)
     return out
@@ -640,7 +640,13 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
             pub["attachments"] += [a for a in _rows(conn, "select 'resolucion' as tipo, documento_url as url from ocds_resultados "
                                              "where publicacion_id = ? and documento_url is not null", (pid,)) if a["url"] not in known]
         pub["note"] = ("With taxes: monto_total = monto_total_con_impuestos, suma_items, monto_con_impuestos, and related[].monto = related[].monto_con_impuestos. Without taxes: "
-                       "precio_unitario, monto_sin_impuestos, and total_sin_impuestos in totals, which adds every line. Say which one you give")
+                       "precio_unitario, monto_sin_impuestos, and total_sin_impuestos in totals, which adds every line stored, also those not listed when items_truncated. Say which one you give")
+        if pub["lineas_faltantes"]:
+            pub["note"] += ". The last lines of this purchase are missing: totals is a minimum"
+        if pub["clase"] == "resultado" and not (pub["estado"] or "").startswith("adjudicada"):
+            pub["note"] += ". This outcome is not an award: its lines and totals were not awarded"
+        if conn.execute("select 1 from v_adjudicaciones where publicacion_id = ? and monto_dudoso = 1", (pid,)).fetchone():
+            pub["note"] += ". It has an implausible amount (monto_dudoso), probably a typing error of the source: check it in the resolution"
         return pub
     finally:
         conn.close()

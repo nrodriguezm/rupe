@@ -78,9 +78,9 @@ def condition(text: str, prefix: str = "") -> tuple[str, list, str | None]:
     if found := named(text):
         return f"{prefix}{found[0]} = ?", [found[1]], found[1]
     parts, params = [], []
-    for word in dict.fromkeys(norm(text).split()):
-        bare = word.strip(".,;:()\"'")
-        alias = ALIASES.get(bare.replace(".", ""))
+    key = re.sub(r"\b[A-Z](?:\.[A-Z])+\b\.?", lambda m: m[0].replace(".", ""), norm(text))      # A.S.S.E.
+    for bare in dict.fromkeys(re.sub(r"[.,;:()/\"'-]", " ", key).split()):
+        alias = ALIASES.get(bare)
         if alias:                                 # 'hospital maciel asse'
             parts.append(f"({prefix}{alias[0]} = ? or instr({_WORDS.format(column=full)}, ?) > 0)")
             params += [alias[1], f" {bare} "]
@@ -88,7 +88,7 @@ def condition(text: str, prefix: str = "") -> tuple[str, list, str | None]:
             parts.append(f"instr({_WORDS.format(column=full)}, ?) > 0")
             params.append(f" {bare} ")
         elif bare:
-            parts.append(f"instr({full}, ?) > 0")
+            parts.append(f"instr({_WORDS.format(column=full)}, ?) > 0")
             params.append(bare)
     return " and ".join(parts), params, None
 

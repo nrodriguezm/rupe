@@ -106,6 +106,18 @@ def test_old_database_is_migrated(tmp_path):
     assert one(conn, "select count(*) from pragma_table_info('proveedores') where name = 'en_rupe'") == (1,)
 
 
+def test_the_new_columns_are_filled_when_an_old_database_is_opened(database):
+    path = database.execute("pragma database_list").fetchone()[2]
+    for view in [r[0] for r in database.execute("select name from sqlite_master where type = 'view'")]:
+        database.execute(f"drop view {view}")
+    database.execute("alter table compras drop column monto_total_con_impuestos")
+    database.execute("alter table ocds_archivos drop column huecos")
+    database.commit()
+    conn = db.connect(path)
+    assert one(conn, "select count(*) > 0, sum(monto_total is not monto_total_con_impuestos) from compras where monto_total is not null") == (1, 0)
+    assert one(conn, "select count(*) from pragma_table_info('ocds_archivos') where name = 'huecos'") == (1,)
+
+
 def test_files_index(database, raw):
     (raw / "attachments/2026").mkdir(parents=True)
     (raw / "attachments/2026/900001-ab.pdf").write_bytes(b"123")

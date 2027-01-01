@@ -105,7 +105,7 @@ def _huecos(conn) -> None:
         days = [date.fromisoformat(r[0]) for r in conn.execute(
             "select distinct fecha from ocds_resultados where archivo_anio = ? and anio = ? order by 1", (anio, anio))]
         marks = [date(anio - 1, 12, 31), *days, date(anio + 1, 1, 1)]
-        gaps = [[(a + timedelta(days=1)).isoformat(), (b - timedelta(days=1)).isoformat()] for a, b in zip(marks, marks[1:]) if (b - a).days - 1 > HUECO_DIAS]
+        gaps = [[(a + timedelta(days=1)).isoformat(), (b - timedelta(days=1)).isoformat()] for a, b in zip(marks, marks[1:]) if (b - a).days - 1 >= HUECO_DIAS]
         conn.execute("update ocds_archivos set huecos = ? where tipo = 'zip' and anio = ?", (json.dumps(gaps) if gaps else None, anio))
 
 
