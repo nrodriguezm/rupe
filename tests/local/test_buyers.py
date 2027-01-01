@@ -143,7 +143,19 @@ def test_consortia_are_not_persons(tipo, nombre, persona):
     assert posible_persona_fisica(tipo, nombre) == persona
 
 
-def test_a_query_that_builds_the_whole_view_gets_the_way_out():
-    full = core._sql_error(sqlite3.OperationalError("database or disk is full"), 10, "select 1 from v_adjudicaciones", None)
-    slow = core._sql_error(sqlite3.OperationalError("interrupted"), 10, "select 1 from v_adjudicaciones", None)
-    assert full.type == "too_large" and all("publicacion_id in (select id from h)" in e.hint for e in (full, slow))
+@pytest.mark.parametrize("message, kind", [("database or disk is full", "too_large"), ("interrupted", "timeout")])
+def test_a_query_that_builds_the_whole_view_gets_the_way_out(message, kind):
+    for sql, joined in (("select 1 from v_adjudicaciones", True), ("SELECT 1 FROM V_LINEAS", True), ("select 1 from compras", False), ("", False)):
+        error = core._sql_error(sqlite3.OperationalError(message), 10, sql, None)
+        assert error.type == kind and "filter" in error.hint and ("publicacion_id in (select id from h)" in error.hint) == joined
+
+
+def test_the_lines_of_some_purchases_are_found_by_index(database):
+    """The form of docs/bot-instructions.md: calls without award stay, and no table of lines is read whole."""
+    sql = ("with c as materialized (select id from compras where anio = 2026) select c.id, sum(x.monto_sin_impuestos) from c "
+           "left join (select * from v_adjudicaciones where publicacion_id in (select id from c)) x on x.publicacion_id = c.id group by c.id")
+    result = dict(database.execute(sql).fetchall())
+    assert set(result) == {r[0] for r in database.execute("select id from compras where anio = 2026")}
+    assert None in result.values() and any(result.values())
+    plan = [r[3] for r in database.execute("explain query plan " + sql)]
+    assert any("adjudicaciones_pub" in step for step in plan) and "SCAN a" not in plan

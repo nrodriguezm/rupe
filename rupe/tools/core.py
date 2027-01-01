@@ -202,11 +202,13 @@ _JOIN_HINT = ("do not join compras or compras_fts straight to v_adjudicaciones, 
 
 def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError:
     message, low = str(exc), str(exc).lower()
+    join_hint = f"; {_JOIN_HINT}" if re.search(r"\bv_(adjudicaciones|lineas)\b", sql, re.I) else ""
     if "interrupted" in low:
         return ToolError("timeout", f"query stopped after {timeout_s:g} s",
-                         "filter by anio, inciso_norm or rut, or use compras_fts match instead of LIKE" + (f"; {_JOIN_HINT}" if "v_adjudicaciones" in sql else ""))
+                         "filter by anio, inciso_norm or rut, or use compras_fts match instead of LIKE" + join_hint)
     if "disk is full" in low:
-        return ToolError("too_large", "the query needs more temporary space than there is", _JOIN_HINT)
+        return ToolError("too_large", "the query needs more temporary space than there is",
+                         "filter more (anio, inciso_norm, rut), or sort and group fewer rows" + join_hint)
     if any(s in low for s in ("not authorized", "authorization denied", "prohibited", "readonly", "too many attached")):
         return ToolError("not_allowed", message, _SQL_HINT)
     if "one statement at a time" in low:
