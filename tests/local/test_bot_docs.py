@@ -92,21 +92,25 @@ def test_every_column_used_is_in_the_file(database, sql):
         assert columns <= set().union(*(HERE[t] for t in tables)), table
 
 
-SQL_WORDS = set("select coalesce case when then end from where and or in is not null group by order desc asc limit as count sum min max round like distinct".split())
+SQL_WORDS = set("select coalesce case when then end from where and or in is not null group by order desc asc limit as count sum min max round like distinct join using in group_concat".split())
+# Columns of `actores` there, which the query of most observed spending joins.
+THERE_ACTORES = {"actores", "actor_id", "nombre", "rut", "tipo", "posible_persona_fisica"}
 
 
 @pytest.mark.parametrize("sql", [*(c["recipe_resoluciones"]["arguments"]["sql"] for c in CASES if "recipe_resoluciones" in c),
                                  *re.findall(r"`(select [^`]* from v_\w+ [^`]*)`", TEXT)])
 def test_every_column_of_the_other_source_is_in_the_file(sql):
     view = re.search(r" from (\w+)", sql)[1]
-    assert words(sql) - SQL_WORDS - set(re.findall(r" as (\w+)", sql)) - {view} <= THERE[view]
+    known = THERE[view] | (THERE_ACTORES if "join actores using (actor_id)" in sql else set())
+    assert words(sql) - SQL_WORDS - set(re.findall(r" as (\w+)", sql)) - {view} <= known
     if "multa" in sql or "'sanciones'" in sql:
         assert view == "v_actor_actos" and "resultado = 'sanciona'" in sql
 
 
 def test_the_columns_that_are_not_there_are_not_documented():
-    assert set(THERE) == {"v_actor_actos", "v_actor_resumen", "v_actos", "v_adjudicaciones"}
-    assert not {"motivo", "licitacion"} & THERE["v_actor_actos"] and not any("actor_rut" in THERE[v] for v in ("v_actos", "v_adjudicaciones"))
+    assert set(THERE) == {"v_actor_actos", "v_actos", "v_adjudicaciones"}
+    assert "motivo" not in THERE["v_actor_actos"] and "actor_rut" not in THERE["v_adjudicaciones"]
+    assert "licitacion" in THERE["v_actor_actos"] and "actor_rut" in THERE["v_actos"]
     assert "motivo" in THERE["v_actos"] and "source_url" in THERE["v_adjudicaciones"]
 
 
@@ -125,6 +129,21 @@ WHOLE_YEAR = ["No se pueden comparar ni siquiera los mismos meses de 2025; en 20
 def test_a_same_months_figure_fails_case_08(answer, wrong):
     patterns = next(case for case in CASES if case["id"].startswith("08"))["must_not_contain"]
     assert any(re.search(pattern, answer, re.I) for pattern in patterns) == wrong
+
+
+@pytest.mark.parametrize("answer, wrong", [
+    ("1. POSSAMAI: 126\n2. Asociación Uruguaya de Fútbol: 90", True), ("| 3 | (personas físicas) | 900 |", True), ("**2.** **AUF** — 90 multas", True),
+    ("2) Federación Uruguaya de Basketball", True), ("1. POSSAMAI CONSTRUCCIONES LTDA: 126 multas\n2. MONTELECNOR SA: 44", False),
+    ("1. POSSAMAI: 126\n\nNo son empresas: la Asociación Uruguaya de Fútbol (526) y las personas físicas.", False)])
+def test_a_numbered_place_for_who_is_not_a_company_fails_case_24(answer, wrong):
+    patterns = next(case for case in CASES if case["id"].startswith("24"))["must_not_contain"]
+    assert any(re.search(pattern, answer, re.I) for pattern in patterns) == wrong
+
+
+@pytest.mark.parametrize("sql", [*EXAMPLES, *(s for case in CASES for s in statements(case))])
+def test_a_count_and_its_total_leave_out_the_same_lines(sql):
+    if "case when monto_dudoso = 0 then monto_sin_impuestos" in sql and "count(" in sql:
+        assert "count(distinct publicacion_id)" not in sql and "count(distinct case when monto_dudoso = 0 then publicacion_id end)" in sql
 
 
 def test_ids_are_unique():

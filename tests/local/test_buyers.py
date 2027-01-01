@@ -141,7 +141,8 @@ def test_amounts_say_their_basis(database):
     database.commit()
     assert "not an award" in call_tool("rupe_get_publication", {"publicacion_id": "900001"})["note"]
     columns = [r[1] for r in database.execute("pragma table_info(compras)")]
-    assert columns[-1] == "monto_total_con_impuestos"
+    assert columns[-2:] == ["monto_total_con_impuestos", "publicacion_id"]
+    assert database.execute("select count(*) from compras where publicacion_id is not id").fetchone()[0] == 0
     assert database.execute("select count(*) from compras where monto_total is not monto_total_con_impuestos").fetchone()[0] == 0
     found_ = call_tool("rupe_search_publications", {})
     assert "WITH taxes" in found_["note"] and all(p["monto_total"] == p["monto_total_con_impuestos"] for p in found_["publications"])
@@ -160,6 +161,7 @@ def test_extensions_are_counted_and_added(database):
     lines = database.execute("select round(sum(monto_sin_impuestos), 2) from v_adjudicaciones where publicacion_id = 'i900003'").fetchone()[0]
     assert [(t["moneda"], t["publicaciones"], t["total_sin_impuestos"]) for t in pub["extensions_totals"]] == [("UYU", 1, lines)] and lines
     assert [e["publicacion_id"] for e in pub["extensions"]] == ["i900003"] and "never add the two" in pub["note"]
+    assert "final" in pub["note"] and "final" in core.TOOLS_BY_NAME["rupe_get_publication"].description
     database.execute("update relaciones set monto = null where relacionada_id = 'x1'")
     database.commit()
     totals = call_tool("rupe_get_publication", {"publicacion_id": "900001"})["related_totals"]

@@ -16,7 +16,7 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 | `rupe_describe_schema` | `top_n` | tables, views, dates covered, statuses, currencies, largest buyers, notes |
 | `rupe_sql_query` | `sql`, `params`, `max_rows` | `columns`, `rows`, `truncated`; one statement, 10 s, 200 rows (at most 2000) |
 | `rupe_find_supplier` | `text`, `limit` | suppliers by RUT or by words of any name seen |
-| `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, `publicaciones_distintas` (each purchase once), buyers, latest awards; `sin_adjudicaciones` for a supplier of the register that won nothing |
+| `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, `publicaciones_distintas` (each purchase once), buyers, latest awards; a row of `totals` with `lineas_dudosas` also has `publicaciones_sin_dudosas` and `total_sin_impuestos_sin_dudosas`; `sin_adjudicaciones` for a supplier of the register that won nothing |
 | `rupe_buyer_awards` | `buyer`, dates, `limit` | totals, `publicaciones_distintas`, top suppliers per currency (individuals grouped), largest awards |
 | `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total and ranked list |
 | `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication; `related_totals` (with taxes) and `extensions_totals` (without) count and add its extensions |
@@ -35,7 +35,7 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
 - `compras`: one row per publication. `clase` = `llamado` (call without a known outcome) or `resultado` (outcome). `fuente`: `pagina` (the site) or `archivo` (ARCE's yearly
   file). `estado`: from the pages `adjudicada_totalmente`, `adjudicada_parcialmente`, `desierta`, `sin_efecto`, `ofertas_rechazadas`, `lista_corta_seleccionada`; from the files
   only `adjudicada`, `sin_adjudicacion`; calls are `llamado` or `llamado_cancelado`. For all awards: `estado like 'adjudicada%'`. `articulos` says what was bought when there is no
-  `objeto`. `original_id`: this is an extension of that publication. Full text: `compras_fts`.
+  `objeto`. `original_id`: this is an extension of that publication. `publicacion_id` is `id` under the name it has in the other tables. Full text: `compras_fts`.
 - `v_adjudicaciones`: one row per award line, joined with its publication and supplier. `monto_sin_impuestos` in every line; `monto_con_impuestos` only from the pages.
 - `v_proveedor_anual`, `v_comprador_anual`, `v_comprador_proveedor`, `v_publicaciones_estado`, `v_cobertura_rupe`, `v_cobertura_fuentes`.
 - `v_lineas`: every line as published, also those of void or rejected outcomes and short lists, which `v_adjudicaciones` leaves out.

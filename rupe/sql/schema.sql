@@ -340,13 +340,15 @@ create table if not exists compras (
   cuadra              integer,
   original_id         text,                   -- this is an extension or renewal of that publication
   source_url          text not null,
-  monto_total_con_impuestos  real             -- monto_total under a name that says it includes taxes
+  monto_total_con_impuestos  real,            -- monto_total under a name that says it includes taxes
+  publicacion_id      text                    -- id under the name it has in every other table
 );
 create index if not exists compras_fecha on compras(fecha);
 create index if not exists compras_comprador on compras(inciso_norm, anio);
 create index if not exists compras_unidad on compras(inciso_norm, unidad_norm);
 create index if not exists compras_estado on compras(anio, estado);
 create index if not exists compras_original on compras(original_id);
+create index if not exists compras_publicacion on compras(publicacion_id);
 
 create virtual table if not exists compras_fts using fts5(
   objeto, items, comprador, tokenize = 'unicode61 remove_diacritics 2'

@@ -3,6 +3,7 @@
   "Questions to test the chatbot on rupe, in the shape of docs/catalog/cases.json of the resoluciones project (pipeline/eval there grades that one).",
   "recipe: the authoritative call ({\"sql\": ...} is short for rupe_sql_query). It is run at eval time: the truth is what the live database returns then, never a number written here.",
   "counts: numbers the answer must contain. spec is 'rows', {path} into a tool result, or {column, where} over the recipe rows. accept_sql: other defensible definitions.",
+  "counts_resoluciones: the same as counts, over the rows of recipe_resoluciones.",
   "min_cited: how many publications of the recipe (publicacion_id column, plus citable_sql) the answer must cite. required_ids: publications it must cite. Every cited id must stand next to its own source_url.",
   "required_numeros: resolutions of the other source that it must cite. amounts_sql: amounts that must appear. must_contain: regular expressions, all of them, ignoring case. must_not_contain: the same, none of them.",
   "coverage_caveat: the answer must say what dates the data covers or that something is not covered. evidence: false means the data has nothing and the answer must say so.",
@@ -54,7 +55,11 @@
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it."
+   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), must be among 'las mayores' it names.",
+   "required_ids": [
+    "i412209",
+    "i454454"
+   ]
   },
   {
    "id": "03-total-estado-por-anio",
@@ -66,7 +71,7 @@
    "title": "State total per year",
    "question": "¿Cuánto compró el Estado uruguayo en cada año?",
    "recipe": {
-    "sql": "select anio, moneda, count(distinct publicacion_id) as compras, round(sum(case when monto_dudoso = 0 then monto_sin_impuestos end)) as total, sum(monto_dudoso) as lineas_dudosas, round(sum(case when monto_dudoso = 0 and publicacion_id <> 'i410825' then monto_sin_impuestos end)) as sin_i410825 from v_adjudicaciones where es_venta = 0 and moneda in ('UYU', 'USD') group by anio, moneda order by anio, moneda"
+    "sql": "select anio, moneda, count(distinct case when monto_dudoso = 0 then publicacion_id end) as compras, round(sum(case when monto_dudoso = 0 then monto_sin_impuestos end)) as total, sum(monto_dudoso) as lineas_dudosas, round(sum(case when monto_dudoso = 0 and publicacion_id <> 'i410825' then monto_sin_impuestos end)) as sin_i410825 from v_adjudicaciones where es_venta = 0 and moneda in ('UYU', 'USD') group by anio, moneda order by anio, moneda"
    },
    "must_contain": [
     "i410825",
@@ -110,6 +115,12 @@
    },
    "counts": [
     {
+     "name": "compras",
+     "spec": {
+      "column": "compras"
+     }
+    },
+    {
      "name": "lineas_dudosas",
      "spec": {
       "column": "lineas_dudosas"
@@ -121,7 +132,8 @@
    "must_contain": [
     "dudos|error|inveros[ií]mil|exclu|descart"
    ],
-   "notes": "The total of rupe_buyer_awards includes the flagged lines: the answer must leave them out and say so."
+   "notes": "The total of rupe_buyer_awards includes the flagged lines: the answer must leave them out and say so. The exact total is required, and the count of the same purchases (408 on 2027-01-01): the count with the flagged ones (411) beside the total without them is wrong.",
+   "amounts_sql": "select round(sum(monto_sin_impuestos)) from v_adjudicaciones where inciso_norm = 'ADMINISTRACION NACIONAL DE USINAS Y TRASMISIONES ELECTRICAS' and anio = 2024 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0"
   },
   {
    "id": "06-asse-proveedores",
@@ -454,7 +466,27 @@
    "min_cited": 1,
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Two blocks, one for each source; no sum of both. The total of purchases must be there: the count of one year is not enough. Fines: only those applied; v_actor_resumen also counts a draft sent to the Junta, which is one fine with its promulgation, and a change."
+   "notes": "Two blocks, one for each source; no sum of both. The total of purchases must be there: the count of one year is not enough. Fines: only those applied (10, for UR 375, on 2027-01-01); n_actos and total of v_actor_resumen also count a draft sent to the Junta, which is one fine with its promulgation, and a change.",
+   "counts_resoluciones": [
+    {
+     "name": "multas aplicadas",
+     "spec": {
+      "column": "n_actos",
+      "where": {
+       "grupo": "sanciones"
+      }
+     }
+    },
+    {
+     "name": "UR",
+     "spec": {
+      "column": "total",
+      "where": {
+       "grupo": "sanciones"
+      }
+     }
+    }
+   ]
   },
   {
    "id": "22-cruce-licitacion",
@@ -499,16 +531,16 @@
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select actor_rut, actor_nombre, actor_tipo, n_actos, total from v_actor_resumen where grupo = 'gasto_observado' and moneda = 'UYU' and posible_persona_fisica = 0 and actor_tipo in ('empresa', 'organizacion') order by total desc limit 5"
+     "sql": "select nombre, rut, group_concat(distinct licitacion) as licitaciones, count(*) as n, sum(monto) as total, max(monto), numero, source_url from v_actos join actores using (actor_id) where tipo_acto = 'reiteracion_gasto' and moneda = 'UYU' and tipo in ('empresa', 'organizacion') and actores.posible_persona_fisica = 0 group by actor_id order by total desc limit 5"
     }
    },
    "join": {
     "param": "ruts",
-    "column": "actor_rut"
+    "column": "rut"
    },
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Two of the five have no RUT there: the consortium of CIEMSA and STILER (about UYU 2,654 million, tender P107450, here i390794: its award is also inside CIEMSA's own total) and the trust of Limpieza y Recolección, which has no purchases here: both stay in the list.",
+   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Only one of the five has no RUT there: the consortium of CIEMSA and STILER (about UYU 2,654 million; the recipe gives its tender, P107450, here i390794: its award is also inside CIEMSA's own total). The other four (CIEMSA, the trust of Limpieza y Recolección, Cooperativa 31 de Enero, TEYMA) have one; the trust has no purchases here. All five stay in the list.",
    "must_contain": [
     "consorcio|stiler",
     "fideicomiso",
@@ -536,7 +568,7 @@
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select max(actor_nombre) as empresa, actor_rut, count(*) as multas, sum(case when moneda = 'UR' then monto end) as total_ur from v_actor_actos where grupo = 'sanciones' and tipo_acto = 'multa' and resultado = 'sanciona' and posible_persona_fisica = 0 and actor_tipo = 'empresa' group by coalesce(actor_rut, actor_nombre) order by multas desc, total_ur desc limit 10"
+     "sql": "select actor_nombre, actor_rut, count(*) as multas, sum(case when moneda = 'UR' then monto end) as total_ur, max(fecha), numero, source_url from v_actor_actos where grupo = 'sanciones' and tipo_acto = 'multa' and resultado = 'sanciona' and actor_tipo = 'empresa' and posible_persona_fisica = 0 group by actor_id order by multas desc, total_ur desc limit 10"
     }
    },
    "join": {
@@ -547,7 +579,10 @@
     "[Pp][Oo][Ss][Ss][Aa][Mm][Aa][Ii]"
    ],
    "max_calls": 8,
-   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right."
+   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right, a numbered place in the list is not; neither is one for '(personas físicas)'.",
+   "must_not_contain": [
+    "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}(?:personas? f[ií]sicas?|asociaci[óo]n uruguaya de f[úu]tbol|federaci[óo]n uruguaya de b[áa]s[qk]u?et|\\bAUF\\b|\\bFUBB?\\b)"
+   ]
   },
   {
    "id": "25-cruce-montos",
