@@ -1,8 +1,34 @@
 # RUPE Pipeline
 
+Uruguayan state procurement (ARCE / Compras Estatales publications and the RUPE supplier register).
+
+## Local pipeline (current)
+
+The `rupe` package turns the raw detail pages into one SQLite file and answers questions over it. No Postgres, no Supabase, no
+network access.
+
+```bash
+uv sync
+export RUPE_DATA_DIR=data RUPE_RAW_DIR=/path/to/raw_storage     # the raw directory is only read
+uv run rupe replay --year 2026     # scan + parse + suppliers; without --year, everything
+uv run rupe stats
+uv run rupe tool rupe_buyer_awards '{"buyer": "intendencia de montevideo"}'
+uv run pytest
+```
+
+- [docs/querying.md](docs/querying.md): tables, views, tools, how to read the money
+- [docs/coherence.md](docs/coherence.md): conventions shared with the resoluciones project
+- [docs/deploy-spider1.md](docs/deploy-spider1.md): where it runs and how to re-run it
+- [docs/plan.md](docs/plan.md): what is missing, and the collector that is not written yet
+
+## Legacy pipeline (Postgres / Supabase)
+
+Everything below describes `pipeline/`, `apps/` and `scripts/`, kept for reference and not used by the package above. Some jobs it
+mentions exist only on the branch `spider1-wip-2026-04`.
+
 Pipeline to ingest, normalize, score, and assign procurement opportunities from Uruguay public sources (ARCE/Compras Estatales + RUPE datasets).
 
-## MVP modules
+### MVP modules
 
 - `pipeline/collectors/` — fetch listings, details, and RUPE datasets
 - `pipeline/transforms/` — normalize, resolve entities, score, assign
@@ -10,7 +36,7 @@ Pipeline to ingest, normalize, score, and assign procurement opportunities from 
 - `pipeline/sql/` — schema and migrations
 - `pipeline/config/businesses/` — matching profiles per business
 
-## Quickstart
+### Quickstart
 
 ```bash
 # recommended helper
@@ -124,7 +150,7 @@ python pipeline/jobs/run_sync_storage.py
 ```
 (uses `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`)
 
-## Suggested cron schedule
+### Suggested cron schedule
 
 ```cron
 */30 * * * *  cd /path/to/rupe && . .venv/bin/activate && python pipeline/jobs/run_rss_etl.py

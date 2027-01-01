@@ -1,0 +1,8 @@
+data/
+raw_storage/
+.venv/
+.git/
+tests/
+**/__pycache__/
+**/.env
+.env
