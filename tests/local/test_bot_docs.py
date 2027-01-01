@@ -45,6 +45,9 @@ def test_cases_run(database, case):
         assert recipe["tool"] in core.TOOLS_BY_NAME
     for sql in [case[k] for k in ("citable_sql", "amounts_sql") if k in case] + [s for c in case.get("counts", []) for s in c.get("accept_sql", [])]:
         run(sql)
+    there = case.get("recipe_resoluciones", {}).get("arguments", {}).get("sql", "")
+    for count in case.get("counts_resoluciones", []):
+        assert {count["spec"]["column"], *count["spec"].get("where", {})} <= words(there)
     for pattern in case.get("must_contain", []) + case.get("must_not_contain", []):
         re.compile(pattern)
 

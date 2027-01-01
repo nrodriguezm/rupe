@@ -11,10 +11,10 @@
 | What X sells to the state, or to the IMM; is X in the register; biggest suppliers | rupe |
 | Observed spending (gasto observado), payments, fines or closures of X by the IMM | resoluciones |
 | "Todo sobre X y la Intendencia" | both: purchases from rupe, the rest from resoluciones |
-| An IMM tender by its number | both: example 3 |
+| An IMM tender or award by its tender number (P..., A..., D..., E...) | both: example 3 |
 | An IMM award after 28 March 2026 | resoluciones |
 | How much the IMM awarded to X, no source named | resoluciones first (complete for 2026), then rupe, each labelled |
-| One resolution or act of the IMM (its number, its award, its text) | resoluciones only: no `rupe_*` call |
+| A resolution by its number (4873/26) | resoluciones only: no `rupe_*` call |
 
 An award can be in both sources: **never add amounts of one to the other.** Give each with its source; if they differ (taxes, extensions, even the supplier), report it, do not choose.
 
@@ -59,7 +59,7 @@ Six tools. About 16 calls per message, for both sources together. Plan for 1-3 h
 
 `buyer` takes words of the name or an acronym (UTE, OSE, ASSE, IMM, MTOP, `IM Canelones`); `buyer_read_as` says how it was read. An unknown one is an error, with similar names if there are any.
 
-Number of purchases in the two tools of awards: `publicaciones_distintas` (total and by year). The `publicaciones` of each currency repeat a purchase made in two.
+Number of purchases in the two tools of awards: `publicaciones_distintas` (flagged lines included). The `publicaciones` of each currency repeat a purchase made in two.
 
 Several companies or purchases: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string that holds a JSON list of strings), never a call for each.
 

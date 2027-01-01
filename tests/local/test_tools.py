@@ -88,6 +88,17 @@ def test_a_total_without_the_implausible_lines_has_its_own_count(database):
     assert sum((t["total_sin_impuestos_sin_dudosas"] or 0) if t["lineas_dudosas"] else t["total_sin_impuestos"] for t in rows) == (sane["total"] or 0)
 
 
+def test_the_sane_part_of_a_row_keeps_its_purchases(database):
+    """One purchase with an implausible line and a good one, and another without any, in one year and currency."""
+    database.execute("update adjudicaciones set precio_unitario = 1e9 where publicacion_id = '900001' and orden = (select min(orden) from adjudicaciones where publicacion_id = '900001')")
+    database.execute("update compras set anio = 2026, fecha = '2026-02-02' where id = 'i900003'")
+    database.commit()
+    for tool, arguments in (("rupe_buyer_awards", {"buyer": "intendencia de prueba"}), ("rupe_supplier_awards", {"rut": "219999990016"})):
+        [row] = [t for t in call_tool(tool, arguments)["totals"] if t["lineas_dudosas"]]
+        assert row["publicaciones"] == 2 and 0 < row["publicaciones_sin_dudosas"] <= 2
+        assert 0 < row["total_sin_impuestos_sin_dudosas"] < row["total_sin_impuestos"]
+
+
 def test_buyer_awards_groups_individuals(database):
     result = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "date_from": "2026-01-01"})
     assert [t["proveedor"] for t in result["top_suppliers_by_currency"]] == ["FERRETERIA INVENTADA S A"]
