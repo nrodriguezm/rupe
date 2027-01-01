@@ -1,8 +1,10 @@
 """Buyers by acronym, initials of suppliers, names of the amounts and hints. The buyers are public bodies; the purchases are invented."""
+import sqlite3
+
 import pytest
 
 from rupe.jobs import suppliers
-from rupe.tools import buyers, call_tool
+from rupe.tools import buyers, call_tool, core
 from rupe.transforms.documentos import posible_persona_fisica
 from rupe.transforms.normalize import unir_iniciales
 
@@ -139,3 +141,9 @@ def test_hints_for_other_dialects(database, sql, hint):
     ("CI", "CONSORCIO IMAGINARIO", 1), ("RUT", "JEFATURA DE POLICIA DE PRUEBA", 0), ("RUT", "INVENTADA S A I C", 0), ("RUT", "PEREZ INEXISTENTE JUANA", 1)])
 def test_consortia_are_not_persons(tipo, nombre, persona):
     assert posible_persona_fisica(tipo, nombre) == persona
+
+
+def test_a_query_that_builds_the_whole_view_gets_the_way_out():
+    full = core._sql_error(sqlite3.OperationalError("database or disk is full"), 10, "select 1 from v_adjudicaciones", None)
+    slow = core._sql_error(sqlite3.OperationalError("interrupted"), 10, "select 1 from v_adjudicaciones", None)
+    assert full.type == "too_large" and all("publicacion_id in (select id from h)" in e.hint for e in (full, slow))

@@ -196,11 +196,17 @@ def _column_hint(db_path, sql: str, column: str) -> str:
     return ". ".join(parts[:3]) or "call rupe_describe_schema for the exact table and column names"
 
 
+_JOIN_HINT = ("do not join compras or compras_fts straight to v_adjudicaciones, which reads every line: pick the ids first, "
+              "with h as materialized (select id from compras where ...) select ... from v_adjudicaciones where publicacion_id in (select id from h)")
+
+
 def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError:
     message, low = str(exc), str(exc).lower()
     if "interrupted" in low:
         return ToolError("timeout", f"query stopped after {timeout_s:g} s",
-                         "filter by anio, inciso_norm or rut, or use compras_fts match instead of LIKE")
+                         "filter by anio, inciso_norm or rut, or use compras_fts match instead of LIKE" + (f"; {_JOIN_HINT}" if "v_adjudicaciones" in sql else ""))
+    if "disk is full" in low:
+        return ToolError("too_large", "the query needs more temporary space than there is", _JOIN_HINT)
     if any(s in low for s in ("not authorized", "authorization denied", "prohibited", "readonly", "too many attached")):
         return ToolError("not_allowed", message, _SQL_HINT)
     if "one statement at a time" in low:
@@ -437,7 +443,7 @@ _NOTES = [
     "INGRESO (registration not finished), BAJA DGI, BAJA VOLUNTARIA; it is the state on the register's month, not on the award's date.",
     "rupe_registro is the whole register, including firms that never won: search it with denominacion_norm like 'WORD%' or by rut. About one row in "
     "twelve is an individual identified by C.I. (tipo_doc = 'CI', number not available).",
-    "Text search: compras_fts match '...' (columns objeto, items, comprador); compras_fts.rowid = compras.pid.",
+    "Text search: compras_fts match '...' (columns objeto, items, comprador); compras_fts.rowid = compras.pid. For the award lines of what is found, " + _JOIN_HINT + ".",
     "Outcomes with a monto_total but no award lines (n_items = 0, almost all ANTEL) do not publish the supplier; it is only in the "
     "attached resolution. Their money is not in v_adjudicaciones: use compras.monto_total (with taxes).",
     "Extensions and renewals of a contract are publications of their own, in the yearly files only. original_id is the purchase they extend, "
