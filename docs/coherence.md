@@ -10,6 +10,7 @@ Two repositories and two databases, one set of conventions, so one chatbot can l
 | Names | matched UPPERCASE without accents (`*_norm`); `rupe_norm()` and `reso_norm()` are the same function, both available here |
 | Individuals | `posible_persona_fisica = 1`; grouped, not named, in rankings. C.I. numbers never leave the tools |
 | Tools | same result and error shapes. Every name here starts with `rupe_`, so nothing collides with the ten tools there |
+| Canonical name | the RUPE register's, when the RUT is in it (`proveedores.nombre`, `en_rupe = 1`) |
 | Runs | idempotent stages logged in `pipeline_runs` |
 
 ## Matching a company
@@ -21,6 +22,44 @@ Two repositories and two databases, one set of conventions, so one chatbot can l
 On 2026-12-31, of the 1,396 RUTs in the resolutions database, 273 are suppliers here, 144 of them suppliers of the
 Intendencia. The periods overlap only from October 2025
 (first resolution loaded) to mid-April 2026 (last publication).
+
+## What the RUPE register can give to the other project (measured on 2027-01-01)
+
+Register of November 2026: 107,459 RUTs. Resolutions database: 2,823 distinct RUTs in `actores`.
+
+| Actors with RUT | distinct RUTs | in the register |
+|---|---|---|
+| `empresa` | 2,364 | 1,209 (51 %) |
+| `organizacion` | 180 | 137 |
+| `organismo_publico` | 35 | 28 |
+| `persona_fisica` | 246 | 46 |
+| all | 2,823 | 1,419 (50 %) |
+
+Half is expected: the register only has those who want to sell to the state, and the resolutions also name companies that ask for permits.
+
+**Companies without a RUT there: 982.** How many get one from a name that is equal and belongs to exactly one RUT of the register:
+
+| Comparison | unique | ambiguous | no match |
+|---|---|---|---|
+| `*_norm` equal (uppercase, no accents) | 112 | 0 | 870 |
+| also without punctuation, and with the legal form unified (`S.A.` = `S A` = `SOCIEDAD ANONIMA`, `LTDA` = `S.R.L.`) | **327** | 0 | 655 |
+
+How right are they? Two checks of the second comparison:
+
+- By eye, 30 random matches: 30 of 30 are the same name, different only in punctuation or in how the legal form is written. This cannot tell
+  two companies with one name apart.
+- Against the truth, on the 760 company actors whose RUT is known there and whose name matches: 745 agree, **98.0 %**. Of the 15 that do
+  not, 5 have a RUT with a wrong check digit in the resolutions, so the register is probably the right one; 10 have a valid, different RUT
+  there: mostly short or generic names (`Comercial SRL`, `Fresa SRL`), where the match is another company.
+
+46 of the 327 are individuals trading under their own name. Leave them out: 281 remain, all with a legal form in the name. Keep the origin
+of each RUT (`rut_fuente = 'rupe_nombre'`) so that it can be told from one printed in a resolution, and never let it replace one. 29 of the
+327 RUTs already belong to another actor there: those are two actors to merge, or a wrong match; they need a look.
+
+**Proposed export**, not built: a small SQLite file (or CSV) `rupe_registro_export` with `rut`, `nombre` (canonical), `nombre_clave` (the
+second comparison), `estado`, `posible_persona_fisica`, `mes`, one row per RUT, without C.I. rows, addresses or foreign numbers. About 107,000
+rows, 10 MB, made again when a new month is loaded. The other project would join by `rut` for names and status, and by `nombre_clave` for the
+missing RUTs.
 
 ## The Intendencia de Montevideo here
 

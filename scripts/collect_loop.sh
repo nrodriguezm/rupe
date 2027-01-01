@@ -37,7 +37,7 @@ collect() {
     log "collect $*"
     $RUPE collect --start --from "$FROM" --max-requests "$STRETCH" "$@" 9>&- > "$DATA_DIR/logs/collect.last" 2>&1
     code=$?
-    log "$(tail -n 40 "$DATA_DIR/logs/collect.last")"
+    tail -n 40 "$DATA_DIR/logs/collect.last" | tee -a "$LOG"       # its lines carry their own time
     if [ "$code" -ne 4 ]; then
       log "$($RUPE replay 9>&- 2>&1 | tail -n 3)"
     fi

@@ -278,6 +278,7 @@ def execute(args, **client_options) -> int:
         collector, code, reason = None, 0, "done"
         try:
             client = PoliteClient(settings.SITE, args.delay, args.max_requests, **client_options)
+            client.after_another_run()
             collector = Collector(args, client)
             until = state.get_meta(collector.state, "blocked_until")
             if until > collector.now().strftime(UTC_FORMAT):

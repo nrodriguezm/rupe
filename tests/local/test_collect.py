@@ -240,7 +240,7 @@ def test_gap_then_replay(setup, site, database, tmp_path):
     assert setup("--steps", "new") == 0
     assert site.details() == ["900010", "900002"]
     assert sum("/rss/" in p for p in site.log) == 3             # 18, 19 and 20 April
-    assert site.most == 1 and min(setup.clock.slept) == 5.0
+    assert site.most == 1 and setup.clock.slept == [5.0] * 6     # before every request, the first one too
     assert rows(tmp_path, "select id, motivo, estado, clase from paginas order by 1") == [
         ("900002", "modificada", "ok", "resultado"), ("900010", "nueva", "ok", "llamado")]
     raw_before = sorted((tmp_path / "raw").rglob("*"))

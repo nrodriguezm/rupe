@@ -74,6 +74,10 @@ class PoliteClient:
         self._sleep, self._clock, self._last = sleep, clock, None
         self._opener = urllib.request.build_opener(_NoRedirect)
 
+    def after_another_run(self) -> None:
+        """Wait before the first request too: an earlier process may have made one just now."""
+        self._last = self._clock()
+
     # ------------------------------------------------------------ robots.txt
 
     def load_robots(self, accept_missing: bool = False) -> str:

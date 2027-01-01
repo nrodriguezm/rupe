@@ -5,7 +5,7 @@ Uruguayan state procurement (ARCE / Compras Estatales publications and the RUPE 
 ## Local pipeline (current)
 
 The `rupe` package turns the raw detail pages into one SQLite file and answers questions over it. No Postgres, no Supabase, no
-network access.
+network access, except `rupe collect --start`, which nobody runs without the owner's approval.
 
 ```bash
 uv sync
@@ -19,7 +19,7 @@ uv run pytest
 - [docs/querying.md](docs/querying.md): tables, views, tools, how to read the money
 - [docs/coherence.md](docs/coherence.md): conventions shared with the resoluciones project
 - [docs/deploy-spider1.md](docs/deploy-spider1.md): where it runs and how to re-run it
-- [docs/plan.md](docs/plan.md): what is missing, and the collector that is not written yet
+- [docs/plan.md](docs/plan.md): the collector, how to start it, and the official bulk download that may replace it
 
 ## Legacy pipeline (Postgres / Supabase)
 
