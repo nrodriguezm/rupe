@@ -5,6 +5,7 @@ import importlib
 JOB_MODULES = [
     "rupe.jobs.replay",      # rupe scan / parse / replay
     "rupe.jobs.suppliers",   # rupe suppliers
+    "rupe.jobs.collect",     # rupe collect
     "rupe.jobs.files",       # rupe files
     "rupe.jobs.stats",       # rupe stats
     "rupe.jobs.sql",         # rupe sql / tool

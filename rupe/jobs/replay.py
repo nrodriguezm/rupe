@@ -1,6 +1,7 @@
 """`rupe scan`, `rupe parse`, `rupe replay` (= scan + parse + suppliers): raw detail pages -> database.
 
-Reads <raw>/detail/**/<id>-<hash>.html and never writes there. Resumable: `scan` skips files whose
+Reads <raw>/detail/**/<id>-<hash>.html and the further pages of lines in <raw>/items, in every directory of
+RUPE_RAW_DIR, and never writes there. Resumable: `scan` skips files whose
 size and mtime it already knows, `parse` takes the latest capture of each publication that this
 parser version has not processed, and commits every BATCH pages.
 """
@@ -16,13 +17,14 @@ from multiprocessing import Pool
 from pathlib import Path
 
 from rupe import db, settings
-from rupe.parsers.detail import PARSER_VERSION, NotAPublication, decode, parse_detail
-from rupe.transforms.documentos import PERSONALES, posible_persona_fisica, rut_valido
+from rupe.parsers.detail import PARSER_VERSION, NotAPublication, decode, page_items, parse_detail
+from rupe.transforms.documentos import PERSONALES, personal_reference, posible_persona_fisica, rut_valido
 from rupe.transforms.normalize import norm
 
 BATCH = 500
 _YEAR = re.compile(r"Fecha Publicaci(?:ó|&oacute;)n:(?:&nbsp;|</li>|<li[^>]*>|\s)*<strong>\d\d(?:&sol;|/)\d\d(?:&sol;|/)(\d{4})")
 _NAME = re.compile(r"^(i?\d+)-[0-9a-f]+\.html$")
+_ITEMS_NAME = re.compile(r"^(i?\d+)-p(\d+)-[0-9a-f]+\.html$")
 
 
 # ---------------------------------------------------------------- scan
@@ -30,26 +32,43 @@ _NAME = re.compile(r"^(i?\d+)-[0-9a-f]+\.html$")
 def _scan_one(task: tuple[str, str]) -> tuple:
     raw, rel = task
     path = Path(raw, rel)
-    data, stat = path.read_bytes(), path.stat()
+    data = path.read_bytes()
     year = _YEAR.search(decode(data))
-    return (rel, _NAME.match(path.name)[1], datetime.fromtimestamp(stat.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            stat.st_size, hashlib.sha256(data).hexdigest(), int(year[1]) if year else None)
+    return (rel, _NAME.match(path.name)[1], _stamp(path), len(data), hashlib.sha256(data).hexdigest(), int(year[1]) if year else None)
 
 
-def scan(conn, raw_dir: Path, workers: int, limit: int | None = None) -> dict:
-    root = raw_dir / "detail"
-    if not root.is_dir():
-        raise SystemExit(f"rupe scan: {root} does not exist (set RUPE_RAW_DIR or --raw)")
+def _stamp(path: Path) -> str:
+    return datetime.fromtimestamp(path.stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _scan_items(conn, roots: list[Path]) -> int:
+    """Index the further pages of lines; the publication of a new one is parsed again."""
+    known, new = {r[0] for r in conn.execute("select path from raw_items")}, 0
+    for root in roots:
+        for path in sorted((root / "items").rglob("*.html")) if (root / "items").is_dir() else ():
+            rel, m = path.relative_to(root).as_posix(), _ITEMS_NAME.match(path.name)
+            if m and rel not in known:
+                known.add(rel)
+                new += 1
+                conn.execute("insert into raw_items values (?,?,?,?,?)", (rel, m[1], int(m[2]), _stamp(path), path.stat().st_size))
+                conn.execute("update raw_files set parser_version = null where publicacion_id = ? and ultimo = 1", (m[1],))
+    return new
+
+
+def scan(conn, raw, workers: int, limit: int | None = None) -> dict:
+    roots = settings.raw_dirs(raw)
+    if not any((root / "detail").is_dir() for root in roots):
+        raise SystemExit(f"rupe scan: no detail/ directory in {', '.join(map(str, roots))} (set RUPE_RAW_DIR or --raw)")
     known = {r["path"]: (r["bytes"], r["capturado"]) for r in conn.execute("select path, bytes, capturado from raw_files")}
     tasks, ignored = [], 0
-    for path in sorted(root.rglob("*.html")):
-        if not _NAME.match(path.name):
-            ignored += 1
-            continue
-        rel, stat = path.relative_to(raw_dir).as_posix(), path.stat()
-        mtime = datetime.fromtimestamp(stat.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        if known.get(rel) != (stat.st_size, mtime):
-            tasks.append((str(raw_dir), rel))
+    for root in roots:
+        for path in sorted((root / "detail").rglob("*.html")):
+            if not _NAME.match(path.name):
+                ignored += 1
+                continue
+            rel = path.relative_to(root).as_posix()
+            if known.get(rel) != (path.stat().st_size, _stamp(path)):
+                tasks.append((str(root), rel))
     tasks = tasks[:limit]
     with Pool(workers) as pool:
         for row in pool.imap_unordered(_scan_one, tasks, chunksize=100):
@@ -61,16 +80,31 @@ def scan(conn, raw_dir: Path, workers: int, limit: int | None = None) -> dict:
             update raw_files set ultimo = (path = (
               select f.path from raw_files f where f.publicacion_id = raw_files.publicacion_id
               order by f.capturado desc, f.path desc limit 1))""")
+    items_new = _scan_items(conn, roots)
     conn.commit()
-    return {"files_new": len(tasks), "files_known": len(known), "names_ignored": ignored}
+    return {"files_new": len(tasks), "items_pages_new": items_new, "files_known": len(known), "names_ignored": ignored}
 
 
 # ---------------------------------------------------------------- parse
 
-def _parse_one(task: tuple[str, str, str]) -> tuple[str, dict | None, str | None]:
-    raw, rel, external_id = task
+def _read(roots: list[Path], rel: str) -> bytes:
+    return next((p for root in roots if (p := root / rel).is_file()), roots[0] / rel).read_bytes()
+
+
+def _parse_one(task: tuple[list[Path], str, str, list[str]]) -> tuple[str, dict | None, str | None]:
+    """`more`: further pages of lines, in order, starting at page 2."""
+    roots, rel, external_id, more = task
     try:
-        return rel, parse_detail(Path(raw, rel).read_bytes(), external_id), None
+        d = parse_detail(_read(roots, rel), external_id)
+        d["paginas_capturadas"] = 1
+        for path in more:
+            items, pages = page_items(_read(roots, path))
+            if not items:
+                break
+            d["items"] += items
+            d["paginas_capturadas"] += 1
+            d["paginas_items"] = max(d["paginas_items"], pages)
+        return rel, d, None
     except NotAPublication as exc:
         return rel, None, str(exc)
     except Exception as exc:     # one bad page must not stop the run; it is recorded and counted
@@ -90,9 +124,7 @@ class Suppliers:
         if (tipo, numero) not in self.cache:
             doc = numero
             if tipo in PERSONALES:
-                self.conn.execute("insert or ignore into documentos_personales (tipo_doc, numero) values (?,?)", (tipo, numero))
-                ref = self.conn.execute("select id from documentos_personales where tipo_doc=? and numero=?", (tipo, numero))
-                doc = f"P-{ref.fetchone()[0]}"
+                doc = personal_reference(self.conn, tipo, numero)
             is_rut = tipo == "RUT" and len(doc) == 12 and doc.isdigit()
             self.conn.execute(
                 "insert or ignore into proveedores (tipo_doc, doc, rut, rut_valido, nombre, nombre_norm, posible_persona_fisica) "
@@ -110,14 +142,14 @@ def _balance(d: dict) -> tuple[float | None, int | None]:
     if d["clase"] != "resultado" or not lines or {i.get("moneda") for i in lines} != {d["moneda"]}:
         return None, None
     total = round(sum(i["monto_total"] for i in lines), 2)
-    if d["paginas_items"] > 1 or d["monto_total"] is None:
+    if d["paginas_items"] > d["paginas_capturadas"] or d["monto_total"] is None:
         return total, None
     return total, int(abs(total - d["monto_total"]) <= max(1.0, abs(d["monto_total"]) * 1e-4))
 
 
 _PUB = ("id clase tipo_procedimiento numero anio_compra inciso unidad_ejecutora objeto fecha_publicacion hora_publicacion "
         "recepcion_ofertas estado numero_resolucion fecha_resolucion fecha_compra monto_total moneda moneda_orig "
-        "fondos_rotatorios paginas_items").split()
+        "fondos_rotatorios paginas_items paginas_capturadas").split()
 _AWARD = ("item_nro descripcion cod_articulo caracteristicas variacion cantidad unidad precio_unitario monto_total moneda "
           "moneda_orig regimen_preferencia").split()
 _CALL = "item_nro descripcion cod_articulo caracteristicas cantidad unidad".split()
@@ -162,7 +194,18 @@ def store(conn, d: dict, rel: str, suppliers: Suppliers) -> None:
                  (rowid, d["objeto"], "\n".join(texts), " | ".join(filter(None, (d["inciso"], d["unidad_ejecutora"])))))
 
 
-def parse(conn, raw_dir: Path, workers: int, year: int | None = None, limit: int | None = None, force: bool = False) -> dict:
+def _more_pages(conn, publicacion_id: str, since: str) -> list[str]:
+    """The latest capture of pages 2, 3, ... taken after the first page, up to the first gap."""
+    out = []
+    for pagina, path, _ in conn.execute("select pagina, path, max(capturado) from raw_items where publicacion_id = ? and capturado >= ? "
+                                        "group by pagina order by pagina", (publicacion_id, since)):
+        if pagina != len(out) + 2:
+            break
+        out.append(path)
+    return out
+
+
+def parse(conn, raw, workers: int, year: int | None = None, limit: int | None = None, force: bool = False) -> dict:
     where, params = ["ultimo = 1"], []
     if not force:
         where.append("parser_version is not ?")
@@ -170,11 +213,13 @@ def parse(conn, raw_dir: Path, workers: int, year: int | None = None, limit: int
     if year:
         where.append("anio = ?")
         params.append(year)
-    rows = conn.execute(f"select path, publicacion_id from raw_files where {' and '.join(where)} "
+    rows = conn.execute(f"select path, publicacion_id, capturado from raw_files where {' and '.join(where)} "
                         "order by anio desc, path limit ?", [*params, limit or -1]).fetchall()
-    suppliers, done, errors = Suppliers(conn), 0, 0
+    suppliers, done, errors, roots = Suppliers(conn), 0, 0, settings.raw_dirs(raw)
+    with_more = {r[0] for r in conn.execute("select distinct publicacion_id from raw_items")}
+    tasks = [(roots, r["path"], r["publicacion_id"], _more_pages(conn, r["publicacion_id"], r["capturado"]) if r["publicacion_id"] in with_more else [])
+             for r in rows]
     with Pool(workers) as pool:
-        tasks = ((str(raw_dir), r["path"], r["publicacion_id"]) for r in rows)
         for rel, d, error in pool.imap(_parse_one, tasks, chunksize=50):
             if d is not None:
                 store(conn, d, rel, suppliers)
@@ -192,7 +237,7 @@ def parse(conn, raw_dir: Path, workers: int, year: int | None = None, limit: int
 def _run(args, stages) -> int:
     from rupe.jobs import suppliers as suppliers_job
 
-    conn, raw = db.connect(), Path(args.raw or settings.RAW_DIR)
+    conn, raw = db.connect(), args.raw
     calls = {
         "scan": lambda: scan(conn, raw, args.workers),
         "parse": lambda: parse(conn, raw, args.workers, args.year, args.limit, args.force),
@@ -215,7 +260,7 @@ def register(subparsers) -> None:
         ("replay", ("scan", "parse", "suppliers"), "scan + parse + suppliers"),
     ):
         p = subparsers.add_parser(name, help=text)
-        p.add_argument("--raw", help="directory that contains detail/ (default $RUPE_RAW_DIR); only read")
+        p.add_argument("--raw", help="directories that contain detail/, separated by ':' (default $RUPE_RAW_DIR); only read")
         p.add_argument("--year", type=int, help="only publications of this year")
         p.add_argument("--limit", type=int)
         p.add_argument("--force", action="store_true", help="parse again pages this parser version already processed")

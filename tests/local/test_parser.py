@@ -2,7 +2,8 @@ import pytest
 from conftest import award_page, call_page, item, page
 
 from rupe.parsers.detail import NotAPublication, parse_detail
-from rupe.transforms.documentos import documento, normalize_rut, parse_documento, posible_persona_fisica, rut_valido
+from rupe.transforms.documentos import (ci_valida, documento, documento_registro, normalize_rut, parse_documento, posible_persona_fisica,
+                                        rut_valido)
 from rupe.transforms.normalize import amount, date_time, quantity
 
 
@@ -31,6 +32,14 @@ def test_a_ci_is_never_a_rut():
     assert documento("Cédula", "9.999.999-9") == ("CI", "99999999")
     assert parse_documento("(Empresa Extranjera XX 12 34)") == ("EMPRESA_EXTRANJERA", "XX 12 34")
     assert parse_documento("(Algo Nuevo 55)")[0] == "OTRO"
+
+
+def test_register_documents():
+    assert ci_valida("99999999") and not ci_valida("99999990") and not ci_valida("219999990016")
+    assert documento_registro("URUGUAY", "219999990016") == ("RUT", "219999990016")
+    assert documento_registro("URUGUAY", "99999999") == ("CI", "99999999")
+    assert documento_registro("URUGUAY", "99999990") == ("OTRO", "99999990")
+    assert documento_registro("ARGENTINA", "219999990016")[0] == "EXTRANJERO"       # 12 digits abroad are not a RUT
 
 
 def test_possible_natural_person():

@@ -4,8 +4,15 @@ from pathlib import Path
 
 DATA_DIR = Path(os.getenv("RUPE_DATA_DIR", "data"))
 DB_PATH = Path(os.getenv("RUPE_DB_PATH", str(DATA_DIR / "rupe.db")))
-# Directory with detail/, attachments/ and attachment_text/. Only ever read.
-RAW_DIR = Path(os.getenv("RUPE_RAW_DIR", str(DATA_DIR / "raw")))
+# Where the collector writes: detail/, items/ and ampliaciones/.
+COLLECT_DIR = Path(os.getenv("RUPE_COLLECT_DIR", str(DATA_DIR / "raw")))
+# Directories with detail/, items/, attachments/ and attachment_text/, separated by ':'. Only ever read.
+RAW_DIR = os.getenv("RUPE_RAW_DIR", str(COLLECT_DIR))
 
+SITE = os.getenv("RUPE_SITE", "https://www.comprasestatales.gub.uy")
 SOURCE_URL = "https://www.comprasestatales.gub.uy/consultas/detalle/id/{id}"
 RUPE_DATASET_PAGE = "https://catalogodatos.gub.uy/dataset/arce-registro-unico-de-proveedores-del-estado-rupe-2026"
+
+
+def raw_dirs(value=None) -> list[Path]:
+    return [Path(p) for p in str(value or RAW_DIR).split(os.pathsep) if p]

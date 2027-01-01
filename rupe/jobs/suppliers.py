@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import re
@@ -9,7 +10,7 @@ import sys
 from pathlib import Path
 
 from rupe import db, settings
-from rupe.transforms.documentos import normalize_rut, posible_persona_fisica
+from rupe.transforms.documentos import PERSONALES, documento_registro, personal_reference, posible_persona_fisica
 from rupe.transforms.normalize import clean, norm
 
 _COLUMNS = ("PAIS_PROV", "IDENTIFICACION_PROV", "DENOMINACION_SOCIAL_PROV", "DOMICILIO_FISCAL", "LOCALIDAD_PROV",
@@ -33,9 +34,13 @@ def build(conn) -> dict:
     for pid, nombre, n in conn.execute("select proveedor_id, nombre, n from proveedor_nombres order by proveedor_id, n desc, nombre"):
         names.setdefault(pid, []).append(nombre)
     tipos = dict(conn.execute("select id, tipo_doc from proveedores").fetchall())
+    # the register's name is the canonical one; the names seen on the pages stay as variants in proveedor_nombres
+    registro = dict(conn.execute("select p.id, r.denominacion from proveedores p join rupe_registro r on r.rut = p.rut"
+                                 " where r.denominacion <> ''").fetchall())
     conn.executemany(
         "update proveedores set nombre=?, nombre_norm=?, n_nombres=?, posible_persona_fisica=? where id=?",
-        [(v[0], norm(v[0]), len(v), min(posible_persona_fisica(tipos[k], x) for x in v), k) for k, v in names.items()])
+        [(name := registro.get(k, v[0]), norm(name), len(v), min(posible_persona_fisica(tipos[k], x) for x in {name, *v}), k)
+         for k, v in names.items()])
     conn.execute("""
         with a as (select a.proveedor_id as k, count(distinct a.publicacion_id) as n, min(p.fecha_publicacion) as d0,
                           max(p.fecha_publicacion) as d1
@@ -47,39 +52,61 @@ def build(conn) -> dict:
           n_participaciones = coalesce((select n from b where k = proveedores.id), 0),
           primera_fecha = (select min(d0) from (select d0 from a where k = proveedores.id union all select d0 from b where k = proveedores.id)),
           ultima_fecha = (select max(d1) from (select d1 from a where k = proveedores.id union all select d1 from b where k = proveedores.id)),
-          rupe_estado = (select estado from rupe_registro r where r.rut = proveedores.rut limit 1)""")
+          rupe_estado = (select estado from rupe_registro r where r.rut = proveedores.rut),
+          en_rupe = case when rut is not null and exists (select 1 from rupe_registro)
+                         then exists (select 1 from rupe_registro r where r.rut = proveedores.rut) end""")
     conn.commit()
     conn.execute("analyze")
     conn.commit()
-    row = conn.execute("select count(*), count(distinct rut), sum(rut_valido = 0), sum(posible_persona_fisica) from proveedores").fetchone()
-    return {"proveedores": row[0], "ruts": row[1], "rut_invalidos": row[2], "posibles_personas": row[3], "orphans_removed": orphans,
+    row = conn.execute("select count(*), count(distinct rut), sum(rut_valido = 0), sum(posible_persona_fisica), sum(en_rupe) from proveedores").fetchone()
+    return {"proveedores": row[0], "ruts": row[1], "rut_invalidos": row[2], "posibles_personas": row[3], "ruts_en_rupe": row[4], "orphans_removed": orphans,
             "registro_rupe": conn.execute("select count(*) from rupe_registro").fetchone()[0]}
 
 
-def load_register(conn, path: Path) -> dict:
-    """Replace the register with the file. Columns are checked, never guessed. The address is not
-    quoted in the source and may contain the delimiter, so long rows are read from both ends."""
+_MESES = {m: n for n, m in enumerate(("ENERO", "FEBRERO", "MARZO", "ABRIL", "MAYO", "JUNIO", "JULIO", "AGOSTO", "SETIEMBRE",
+                                      "OCTUBRE", "NOVIEMBRE", "DICIEMBRE"), 1)} | {"SEPTIEMBRE": 9}
+
+
+def _month(name: str) -> str | None:
+    """'rupe-noviembre-2026.csv' -> '2026-11'."""
+    m = re.search(r"([A-Z]+)[-_ ]?(20\d\d)", norm(name))
+    return f"{m[2]}-{_MESES[m[1]]:02d}" if m and m[1] in _MESES else None
+
+
+def load_register(conn, path: Path, source_url: str | None = None, downloaded: str | None = None) -> dict:
+    """Replace the register with the file: UTF-8, `;`, fields quoted when they hold a `;` or a line break.
+    Columns are checked, never guessed. C.I. and other numbers that are not a RUT go to documentos_personales."""
     data = path.read_bytes()
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = data.decode("latin-1")
-    rows = csv.reader(io.StringIO(text), delimiter=";", quoting=csv.QUOTE_NONE)
-    header = tuple(norm(c.strip('"')) for c in next(rows, []))
+    rows = csv.reader(io.StringIO(data.decode("utf-8-sig"), newline=""), delimiter=";", strict=True)
+    header = tuple(norm(c) for c in next(rows, []))
     if header != _COLUMNS:
         raise SystemExit(f"rupe suppliers: unexpected columns in {path}: {header}; expected {_COLUMNS}")
-    out, bad = [], 0
+    out, bad, merged, tipos = {}, 0, 0, {}
     for row in rows:
-        row = [clean(c.strip('"')) for c in row]
-        if len(row) < len(_COLUMNS) or not row[1]:
-            bad += any(row)
+        if not any(row):
             continue
-        ident = re.sub(r"\s", "", row[1])
-        out.append((row[0], ident, normalize_rut(ident) if norm(row[0]) in ("UY", "URUGUAY") else None, row[2], *row[-3:], path.name))
+        row = [clean(c) for c in row]
+        if len(row) != len(_COLUMNS) or not row[1]:
+            bad += 1
+            continue
+        pais, ident, nombre, _address, localidad, departamento, estado = row
+        tipo, numero = documento_registro(pais, ident)
+        doc = personal_reference(conn, tipo, numero) if tipo in PERSONALES else numero
+        persona = posible_persona_fisica("RUT" if tipo == "EXTRANJERO" else tipo, nombre)     # by name, for the foreign ones
+        if (pais, tipo, doc) in out:
+            merged += 1
+            if len(ident) < len(numero):     # the same RUT, printed a second time without its leading zero: older record
+                continue
+        out[pais, tipo, doc] = (pais, tipo, doc, doc if tipo == "RUT" else None, nombre, norm(nombre),
+                                persona, None if tipo in ("CI", "OTRO") else localidad, departamento, estado)
+    for _pais, tipo, _doc in out:
+        tipos[tipo] = tipos.get(tipo, 0) + 1
     conn.execute("delete from rupe_registro")
-    conn.executemany("insert or replace into rupe_registro values (?,?,?,?,?,?,?,?)", out)
+    conn.executemany("insert into rupe_registro values (?,?,?,?,?,?,?,?,?,?)", out.values())
+    conn.execute("insert into rupe_archivos (archivo, mes, source_url, descargado, sha256, bytes, filas) values (?,?,?,?,?,?,?)",
+                 (path.name, _month(path.name), source_url, downloaded, hashlib.sha256(data).hexdigest(), len(data), len(out)))
     conn.commit()
-    return {"file": path.name, "rows": len(out), "rows_rejected": bad}
+    return {"file": path.name, "month": _month(path.name), "rows": len(out), "rows_rejected": bad, "rows_merged": merged, "by_type": tipos}
 
 
 def _cmd(args) -> int:
@@ -89,7 +116,7 @@ def _cmd(args) -> int:
             path = Path(args.csv)
             if not path.is_file():
                 raise SystemExit(f"rupe suppliers: {path} not found. Download the monthly CSV by hand from {settings.RUPE_DATASET_PAGE}")
-            metrics["register"] = load_register(conn, path)
+            metrics["register"] = load_register(conn, path, args.source_url, args.downloaded)
         metrics.update(build(conn))
     print(json.dumps(metrics, ensure_ascii=False))
     if not metrics["registro_rupe"]:
@@ -101,4 +128,6 @@ def _cmd(args) -> int:
 def register(subparsers) -> None:
     p = subparsers.add_parser("suppliers", help="rebuild supplier names and counts; --csv loads the RUPE register")
     p.add_argument("--csv", help="RUPE register CSV already downloaded (no network access here)")
+    p.add_argument("--source-url", help="where the CSV came from, stored in rupe_archivos")
+    p.add_argument("--downloaded", metavar="YYYY-MM-DD", help="when it was downloaded")
     p.set_defaults(func=_cmd)

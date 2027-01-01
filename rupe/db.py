@@ -21,8 +21,23 @@ def connect(db_path=None) -> sqlite3.Connection:
     conn.execute("pragma synchronous = normal")
     conn.execute("pragma foreign_keys = on")
     conn.create_function("rupe_norm", 1, norm, deterministic=True)
+    _migrate(conn)
     conn.executescript("begin;\n" + SCHEMA.read_text() + "\ncommit;")
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Bring a file made by an earlier version up to the schema. Additive, except for a register in the old
+    layout, which is loaded again from its CSV."""
+    def columns(table):
+        return {r[1] for r in conn.execute(f"pragma table_info({table})")}
+
+    if (cols := columns("rupe_registro")) and "tipo_doc" not in cols:
+        conn.execute("drop table rupe_registro")
+    for table, column, kind in (("proveedores", "en_rupe", "integer"), ("publicaciones", "paginas_capturadas", "integer not null default 1")):
+        if (cols := columns(table)) and column not in cols:
+            conn.execute(f"alter table {table} add column {column} {kind}")
+    conn.commit()
 
 
 @contextmanager

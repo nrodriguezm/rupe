@@ -30,7 +30,7 @@ SQL_MAX_VALUE_BYTES = 5_000_000
 LIST_MAX = 100
 SCHEMA_CACHE_SECONDS = 60
 PRIVATE_TABLES = frozenset({"documentos_personales"})
-INTERNAL_TABLES = PRIVATE_TABLES | {"raw_files", "pipeline_runs"}
+INTERNAL_TABLES = PRIVATE_TABLES | {"raw_files", "raw_items", "pipeline_runs"}
 
 
 class ToolError(Exception):
@@ -219,17 +219,18 @@ def _dates(date_from, date_to, column: str) -> tuple[list[str], list]:
 
 
 _SUPPLIER = ("id as proveedor_id, nombre, tipo_doc, rut, rut_valido, posible_persona_fisica, n_adjudicaciones, n_participaciones, "
-             "primera_fecha, ultima_fecha, rupe_estado")
+             "primera_fecha, ultima_fecha, en_rupe, rupe_estado")
 
 
 def _find(conn, text: str, limit: int) -> list[dict]:
     rut = normalize_rut(text) if re.fullmatch(r"\D*(\d\D?){11,12}\D*", text) else None
     if rut:
         return _rows(conn, f"select {_SUPPLIER} from proveedores where rut = ?", (rut,))
-    where, params = _words(conn, "n.nn", text)
+    where, params = _words(conn, "n.nn", text)      # the canonical name or any spelling seen
     return _rows(conn, f"""
         select {_SUPPLIER} from proveedores where id in (
-          select proveedor_id from (select proveedor_id, rupe_norm(nombre) as nn from proveedor_nombres) n where {where})
+          select proveedor_id from (select proveedor_id, rupe_norm(nombre) as nn from proveedor_nombres
+                                    union all select id, nombre_norm from proveedores) n where {where})
         order by n_adjudicaciones desc, n_participaciones desc, id limit ?""", (*params, limit))
 
 
@@ -276,9 +277,14 @@ _NOTES = [
     "Intendencia alone add unidad_norm = 'INTENDENCIA DE MONTEVIDEO'.",
     "Before quoting a large total check outliers: the source has typing errors. In v_adjudicaciones monto_dudoso = 1 marks implausible "
     "lines: exclude them and say so. es_venta = 1 are sales by the state (negative amounts, income): exclude them from spending. cuadra = 0 marks pages "
-    "whose lines do not add up to the page total; paginas_items > 1 marks pages with only the first 100 lines captured.",
+    "whose lines do not add up to the page total; paginas_items > paginas_capturadas marks pages whose last lines are missing (100 per page).",
     "Rankings: a supplier with posible_persona_fisica = 1 may be an individual trading under their own name; do not list them by name, "
     "report them as a group ('personas físicas').",
+    "proveedores.nombre (and proveedor in the views) is the name in the RUPE register when en_rupe = 1, otherwise the spelling seen most on the "
+    "pages; proveedor_nombres has every spelling. en_rupe = 0: the RUT won or took part but is not in the register loaded. rupe_estado: ACTIVO, EN "
+    "INGRESO (registration not finished), BAJA DGI, BAJA VOLUNTARIA; it is the state on the register's month, not on the award's date.",
+    "rupe_registro is the whole register, including firms that never won: search it with denominacion_norm like 'WORD%' or by rut. About one row in "
+    "twelve is an individual identified by C.I. (tipo_doc = 'CI', number not available).",
     "Text search: publicaciones_fts match '...' (columns objeto, items, comprador); publicaciones_fts.rowid = publicaciones.pid.",
     "Outcomes with a monto_total but no award lines (n_items = 0, almost all ANTEL) do not publish the supplier on the page; it is only in the "
     "attached resolution. Their money is not in v_adjudicaciones: use publicaciones.monto_total.",
@@ -313,7 +319,7 @@ def describe_schema(top_n: int = 20, *, db_path=None) -> dict:
             "tipo_procedimiento": grouped("select tipo_procedimiento, count(*) from publicaciones group by 1 order by 2 desc limit ?", (top_n,)),
             "moneda": grouped("select moneda, count(*) from adjudicaciones group by 1 order by 2 desc"),
             "buyers_top": grouped("select inciso_norm, count(*) from publicaciones group by 1 order by 2 desc limit ?", (top_n,)),
-            "rupe_register_loaded": conn.execute("select exists(select 1 from rupe_registro)").fetchone()[0] == 1,
+            "rupe_register": next(iter(_rows(conn, "select archivo, mes, filas, source_url, descargado from rupe_archivos order by id desc limit 1")), None),
             "notes": _NOTES,
         }
     finally:
@@ -454,7 +460,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
     try:
         found = _rows(conn, "select id as publicacion_id, clase, estado, tipo_procedimiento, numero, inciso, unidad_ejecutora, objeto, "
                             "fecha_publicacion, recepcion_ofertas, numero_resolucion, fecha_resolucion, fecha_compra, monto_total, moneda, n_items, "
-                            "paginas_items, suma_items, cuadra, capturado, source_url from publicaciones where id = ?", (publicacion_id.strip(),))
+                            "paginas_items, paginas_capturadas, suma_items, cuadra, capturado, source_url from publicaciones where id = ?", (publicacion_id.strip(),))
         if not found:
             raise ToolError("not_found", f"no publication {publicacion_id!r}", "ids look like '1331596' or 'i416897'; use rupe_search_publications")
         pub, n = found[0], _limit(max_items, 500)
@@ -468,7 +474,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
         else:
             pub["items"] = _rows(conn, "select item_nro, descripcion, caracteristicas, cantidad, unidad from items_llamado "
                                        "where publicacion_id = ? order by orden limit ?", (pid, n))
-        pub["items_truncated"] = pub["n_items"] > n or pub["paginas_items"] > 1
+        pub["items_truncated"] = pub["n_items"] > n or pub["paginas_items"] > pub["paginas_capturadas"]
         pub["related"] = _rows(conn, "select tipo, etiqueta, relacionada_id, fecha, monto, moneda from relaciones where publicacion_id = ?", (pid,))
         pub["attachments"] = _rows(conn, "select tipo, nombre, tamano, 'https://www.comprasestatales.gub.uy' || url as url from adjuntos "
                                          "where publicacion_id = ?", (pid,))
@@ -512,8 +518,8 @@ TOOLS: list[Tool] = [
                "max_rows": {"type": "integer", "description": "Row cap (default 200, max 2000).", "minimum": 1, "maximum": SQL_MAX_ROWS_HARD}}, ["sql"]),
          sql_query),
     Tool("rupe_find_supplier",
-         "Find state suppliers by RUT (12 digits, any punctuation) or by words of the name. Returns proveedor_id, RUT, the names seen, how many "
-         "publications they won or took part in, and first / last date.",
+         "Find state suppliers by RUT (12 digits, any punctuation) or by words of the name. Returns proveedor_id, RUT, the canonical name (the RUPE "
+         "register's when the RUT is in it), the spellings seen, how many publications they won or took part in, first / last date and register status.",
          _obj({"text": {"type": "string", "description": "A RUT, or words that must all be in the name."}, "limit": _LIMIT_P}, ["text"]),
          find_supplier),
     Tool("rupe_supplier_awards",
