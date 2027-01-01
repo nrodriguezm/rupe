@@ -10,7 +10,8 @@
 | Yearly files | `~/rupe-data/bulk/` |
 | Export for the sister project | `~/rupe-data/export/ruts.csv` |
 | Collector | service `rupe-collect`, **not started**: [plan.md](plan.md) |
-| Query server | container `rupe-mcp`, `127.0.0.1:8792`, path `/mcp`, bearer token in `~/rupe/deploy/spider1/.env` (mode 600) |
+| Query server | container `rupe-mcp`, `127.0.0.1:8792`, path `/mcp`, bearer token in `~/rupe/deploy/spider1/.env` (mode 600). Published on the internet, with the owner's approval, by a Tailscale Funnel on port 10000 (set up with sudo, outside this repo): the public host name is in `RUPE_MCP_ALLOWED_HOSTS` |
+| Backups | `~/rupe-data/backup/` |
 
 ```bash
 cd ~/rupe && git pull --ff-only
@@ -33,22 +34,34 @@ $C up -d rupe-mcp                                # start, or restart after a bui
 its texts. The container mounts only that directory, read-only, with 1 GB of memory and no writable disk. A new copy is used from the next query, without a restart.
 Without a copy the server does not start.
 
-The job container has no network. The server must not be published (no tailscale serve / funnel) without the owner's approval.
+The job container has no network. The container listens on loopback only: nothing but the funnel makes it public, and `docker compose stop rupe-mcp` takes it off (the address
+then answers 502).
 The database can be deleted and rebuilt from the raw files, the yearly files and the register CSV at any time; the opaque references of personal documents (`P-<n>`) may
 then change.
 
-## Once, when the yearly files are merged
+## A change that moves the code and the database together
 
-The views changed (`monto` is now `monto_sin_impuestos` and `monto_con_impuestos`), so the code and the database must move together. The files of 2024 and 2025 are in
-`~/rupe-data/bulk/`, and the database of the tests, with them loaded, is `~/rupe-data/rupe-bulk.db`.
+For a new version whose views or tables differ from the database in use. Done this way on 2027-01-01, when the yearly files of 2024 and 2025 were loaded.
 
 ```bash
-cd ~/rupe && git pull --ff-only && $C build rupe-job && $C stop rupe-mcp
-cp ~/rupe-data/rupe.db ~/rupe-data/backup/rupe-before-merge.db
+cd ~/rupe && $C stop rupe-mcp && git pull --ff-only && $C build rupe-job
+python3 - <<'PY'                                  # a copy that is right even if something has the database open
+import datetime, os, sqlite3
+d = os.path.expanduser("~/rupe-data/")
+sqlite3.connect(d + "rupe.db").backup(sqlite3.connect(d + f"backup/rupe-{datetime.date.today()}.db"))
+PY
 B=https://catalogodatos.gub.uy/dataset/5203d170-e9ec-44d3-b09c-c0ef02270cc9/resource
 $C run --rm rupe-job rupe bulk --zip /data/bulk/ocds-2024.zip --downloaded 2027-01-01 --source-url $B/12508c0e-6857-406b-8aca-a63e66920e9f/download/ocds-2024.zip
 $C run --rm rupe-job rupe bulk --zip /data/bulk/ocds-2025.zip --downloaded 2027-01-01 --source-url $B/cb26fe02-3bc2-4d79-95f3-a9d8d502134a/download/ocds-2025.zip
+$C run --rm rupe-job rupe export-ruts
 $C run --rm rupe-job rupe publish
-$C up -d rupe-mcp && $C run --rm rupe-job rupe stats
-rm ~/rupe-data/rupe-bulk.db*
+$C up -d rupe-mcp
 ```
+
+`rupe bulk` rebuilds the suppliers and the unified tables at the end: `rupe suppliers` is not needed after it.
+
+## Changing the token
+
+Write a new random value of 32 or more characters in `RUPE_MCP_TOKEN` of `.env` (keep the other lines and mode 600), run `$C up -d rupe-mcp`, and give the same value
+to the clients. Check that the old one gets 401, on loopback and on the public address. A request from a machine of the tailnet to the public name does not go through
+the funnel: resolve the name with an outside resolver and use `curl --resolve`.
