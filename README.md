@@ -4,22 +4,24 @@ Uruguayan state procurement (ARCE / Compras Estatales publications and the RUPE 
 
 ## Local pipeline (current)
 
-The `rupe` package turns the raw detail pages into one SQLite file and answers questions over it. No Postgres, no Supabase, no
+The `rupe` package turns the raw detail pages and ARCE's yearly open-data files into one SQLite file and answers questions over it. No Postgres, no Supabase, no
 network access, except `rupe collect --start`, which nobody runs without the owner's approval.
 
 ```bash
 uv sync
 export RUPE_DATA_DIR=data RUPE_RAW_DIR=/path/to/raw_storage     # the raw directory is only read
 uv run rupe replay --year 2026     # scan + parse + suppliers; without --year, everything
+uv run rupe bulk --zip ocds-2025.zip     # a yearly file, downloaded by hand
 uv run rupe stats
 uv run rupe tool rupe_buyer_awards '{"buyer": "intendencia de montevideo"}'
 uv run pytest
 ```
 
 - [docs/querying.md](docs/querying.md): tables, views, tools, how to read the money
+- [docs/bulk.md](docs/bulk.md): the yearly files against the pages, and how they are joined
 - [docs/coherence.md](docs/coherence.md): conventions shared with the resoluciones project
 - [docs/deploy-spider1.md](docs/deploy-spider1.md): where it runs and how to re-run it
-- [docs/plan.md](docs/plan.md): the collector, how to start it, and the official bulk download that may replace it
+- [docs/plan.md](docs/plan.md): sources by period, and the collector and how to start it
 
 ## Legacy pipeline (Postgres / Supabase)
 

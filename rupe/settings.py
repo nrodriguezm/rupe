@@ -13,6 +13,8 @@ SITE = os.getenv("RUPE_SITE", "https://www.comprasestatales.gub.uy")
 SOURCE_URL = "https://www.comprasestatales.gub.uy/consultas/detalle/id/{id}"
 RUPE_DATASET_PAGE = "https://catalogodatos.gub.uy/dataset/arce-registro-unico-de-proveedores-del-estado-rupe-2026"
 
+BULK_DATASET_PAGE = "https://catalogodatos.gub.uy/dataset/arce-datos-historicos-de-compras"
+
 
 def raw_dirs(value=None) -> list[Path]:
     return [Path(p) for p in str(value or RAW_DIR).split(os.pathsep) if p]

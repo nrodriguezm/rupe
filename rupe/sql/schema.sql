@@ -207,7 +207,145 @@ create table if not exists rupe_archivos (
   cargado_en   text not null default (datetime('now'))
 );
 
+-- ---------------------------------------------------------------- official yearly files (OCDS), `rupe bulk`
+-- Kept apart from the tables above, which come from the pages of the site. docs/bulk.md compares both.
+create table if not exists ocds_archivos (
+  id           integer primary key,
+  archivo      text not null unique,
+  tipo         text not null,                -- zip | documento
+  anio         integer,                      -- year of the ZIP, from the names of its members
+  source_url   text,
+  descargado   text,                         -- ISO date of the download
+  sha256       text not null,
+  bytes        integer not null,
+  generado     text,                         -- newest `publishedDate` of its packages
+  releases     integer,
+  cargado_en   text not null default (datetime('now'))
+);
+
+-- One row per call. The site's id is the one of `publicaciones`.
+create table if not exists ocds_llamados (
+  publicacion_id      text primary key,
+  release_id          text not null,
+  archivo_anio        integer not null,      -- the yearly file it came from
+  paquete             text not null,         -- 'l-03-2024.json'
+  fecha               text, hora text, anio integer,
+  comprador_cod       text,                  -- '29-19' = inciso 29, unit 19
+  comprador           text,                  -- name of the unit; the file has no name for the inciso
+  tipo_procedimiento  text,
+  numero              text,
+  anio_compra         integer,
+  objeto              text,
+  recepcion_ofertas   text,
+  estado              text,                  -- active | cancelled | null, as in the file
+  n_items             integer not null,
+  n_aclaraciones      integer not null
+);
+
+create table if not exists ocds_items_llamado (
+  id              integer primary key,
+  publicacion_id  text not null references ocds_llamados(publicacion_id) on delete cascade,
+  orden           integer not null,
+  item_nro        integer,
+  descripcion     text,
+  cod_articulo    text,                      -- null when the line is not in ARCE's catalogue
+  cantidad        real,
+  unidad          text
+);
+create index if not exists ocds_items_llamado_pub on ocds_items_llamado(publicacion_id);
+
+-- One row per outcome. tipo_procedimiento, numero and objeto are only filled for the few outcomes without lines.
+create table if not exists ocds_resultados (
+  publicacion_id      text primary key,
+  release_id          text not null,
+  archivo_anio        integer not null,
+  paquete             text not null,
+  fecha               text, hora text, anio integer,
+  comprador_cod       text,
+  comprador           text,
+  tipo_procedimiento  text,
+  numero              text,
+  anio_compra         integer,
+  objeto              text,
+  estado              text not null,         -- adjudicada | sin_adjudicacion (void, rejected or withdrawn: the file does not tell which)
+  fecha_compra        text,
+  monto_total         real,                  -- only for outcomes without lines; with taxes
+  moneda              text,
+  documento_url       text,
+  n_items             integer not null
+);
+create index if not exists ocds_resultados_fecha on ocds_resultados(fecha);
+create index if not exists ocds_resultados_comprador on ocds_resultados(comprador_cod, anio);
+
+create table if not exists ocds_adjudicaciones (
+  id                   integer primary key,
+  publicacion_id       text not null references ocds_resultados(publicacion_id) on delete cascade,
+  orden                integer not null,
+  item_nro             integer,
+  descripcion          text,
+  cod_articulo         text,
+  proveedor_id         integer references proveedores(id),
+  proveedor_rut        text,
+  proveedor_nombre     text,
+  cantidad             real,
+  unidad               text,
+  precio_unitario      real,                 -- without taxes
+  monto_sin_impuestos  real,                 -- cantidad x precio_unitario; the file has no total with taxes
+  moneda               text                  -- null when the file has none
+);
+create index if not exists ocds_adjudicaciones_pub on ocds_adjudicaciones(publicacion_id);
+create index if not exists ocds_adjudicaciones_prov on ocds_adjudicaciones(proveedor_id);
+
 create virtual table if not exists publicaciones_fts using fts5(
+  objeto, items, comprador, tokenize = 'unicode61 remove_diacritics 2'
+);
+
+-- ---------------------------------------------------------------- both sources together, rebuilt by rupe/jobs/unify.py
+-- Names of the buyers of the files. The inciso comes from the pages with the same code.
+create table if not exists ocds_compradores (
+  codigo            text primary key,         -- '29-19'
+  nombre            text,
+  inciso            text,
+  unidad_ejecutora  text,
+  n_paginas         integer not null          -- pages that say so; 0 = the inciso is that of the other units with the same number
+);
+
+-- One row per publication. Which source gives what: docs/bulk.md.
+create table if not exists compras (
+  pid                 integer primary key,    -- rowid of compras_fts
+  id                  text not null unique,
+  clase               text not null,          -- llamado | resultado
+  fuente              text not null,          -- of these columns: pagina | archivo
+  fuente_lineas       text,                   -- of the outcome and its lines: pagina | archivo; null for calls
+  inciso              text,
+  unidad_ejecutora    text,
+  inciso_norm         text,
+  unidad_norm         text,
+  tipo_procedimiento  text,                   -- null for purchases without a call that only the files have
+  numero              text,
+  anio_compra         integer,
+  objeto              text,                   -- null like tipo_procedimiento: see articulos
+  articulos           text,                   -- what was bought, by the catalogue's names; only when fuente = 'archivo'
+  fecha               text,                   -- publication date
+  hora                text,
+  anio                integer,
+  recepcion_ofertas   text,
+  estado              text not null,
+  fecha_compra        text,
+  monto_total         real,                   -- printed total, with taxes; almost never filled when fuente = 'archivo'
+  moneda              text,
+  n_items             integer not null,
+  lineas_faltantes    integer not null,       -- 1 = the last lines are missing
+  cuadra              integer,
+  original_id         text,                   -- this is an extension or renewal of that publication
+  source_url          text not null
+);
+create index if not exists compras_fecha on compras(fecha);
+create index if not exists compras_comprador on compras(inciso_norm, anio);
+create index if not exists compras_estado on compras(anio, estado);
+create index if not exists compras_original on compras(original_id);
+
+create virtual table if not exists compras_fts using fts5(
   objeto, items, comprador, tokenize = 'unicode61 remove_diacritics 2'
 );
 
@@ -221,51 +359,91 @@ create table if not exists pipeline_runs (
 );
 
 -- ---------------------------------------------------------------- views
--- One row per award line, with its publication and the supplier's canonical name.
--- es_venta = 1: the state sells or lets (auctions, land): that money is income, printed as a negative amount.
--- monto_dudoso = 1: a single line of UYU 3,000 million or more (75 million USD / EUR): implausible, to be checked
--- against the attached resolution. The largest plausible line of 2024-2026 is UYU 1,858 million.
+-- One row per award line of both sources, each publication from one of them (fuente), with the supplier's canonical name.
+-- monto_sin_impuestos = cantidad x precio_unitario, in both. monto_con_impuestos is only printed on the pages: null when fuente = 'archivo'.
+-- moneda_inferida = 1: the file leaves the currency out when it is a dollar of another exchange rate; on the pages those lines are USD.
+-- moneda 'UYI' (files): the file gives this one code to both UR and UI.
+-- es_venta = 1: the state sells, lets or grants a concession (any line with a negative price): that money is income.
+-- monto_dudoso = 1: a single line of UYU 3,000 million or more (100 million USD / EUR): implausible, to be checked
+-- against the attached resolution. The largest plausible lines of 2024-2026 are UYU 1,858 million and USD 98 million.
+drop view if exists v_lineas;
+create view v_lineas as
+select 'pagina' as fuente, a.id as linea_id, a.publicacion_id, a.item_nro, a.descripcion, a.caracteristicas, a.cod_articulo, a.cantidad, a.unidad,
+       a.precio_unitario, round(a.cantidad * a.precio_unitario, 2) as monto_sin_impuestos, a.monto_total as monto_con_impuestos, a.moneda,
+       0 as moneda_inferida, a.proveedor_id, a.proveedor_rut, a.proveedor_nombre, a.orden
+from adjudicaciones a join compras c on c.id = a.publicacion_id where c.fuente_lineas = 'pagina'
+union all
+select 'archivo', a.id, a.publicacion_id, a.item_nro, a.descripcion, null, a.cod_articulo, a.cantidad, a.unidad,
+       a.precio_unitario, a.monto_sin_impuestos, null, coalesce(a.moneda, 'USD'),
+       a.moneda is null, a.proveedor_id, a.proveedor_rut, a.proveedor_nombre, a.orden
+from ocds_adjudicaciones a join compras c on c.id = a.publicacion_id where c.fuente_lineas = 'archivo';
+
+-- The same with its publication. Both halves are written out so that a filter on the buyer, the supplier or the year reaches the indexes.
 drop view if exists v_adjudicaciones;
 create view v_adjudicaciones as
-select a.id as adjudicacion_id, a.publicacion_id, p.fecha_publicacion as fecha, p.anio, p.tipo_procedimiento, p.numero,
-       p.inciso, p.unidad_ejecutora, p.inciso_norm, p.unidad_norm, p.estado, p.objeto,
-       a.item_nro, a.descripcion, a.cod_articulo, a.cantidad, a.unidad, a.precio_unitario, a.monto_total as monto, a.moneda,
-       a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
-       coalesce(p.tipo_procedimiento like 'Venta/Arrendamiento%', 0) as es_venta,
-       coalesce(abs(a.monto_total) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 7.5e7 when 'EUR' then 7.5e7 end, 0) as monto_dudoso,
+select 'pagina' as fuente, a.id as linea_id, a.publicacion_id, p.fecha, p.anio, p.tipo_procedimiento, p.numero,
+       p.inciso, p.unidad_ejecutora, p.inciso_norm, p.unidad_norm, p.estado, p.objeto, p.original_id,
+       a.item_nro, a.descripcion, a.cod_articulo, a.cantidad, a.unidad, a.precio_unitario,
+       round(a.cantidad * a.precio_unitario, 2) as monto_sin_impuestos, a.monto_total as monto_con_impuestos,
+       a.moneda, 0 as moneda_inferida, a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
+       (coalesce(p.tipo_procedimiento, '') like 'Venta/Arrendamiento%' or coalesce(a.precio_unitario, 0) < 0) as es_venta,
+       coalesce(abs(a.monto_total) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 1e8 when 'EUR' then 1e8 end, 0) as monto_dudoso,
        p.source_url
-from adjudicaciones a
-join publicaciones p on p.id = a.publicacion_id
-left join proveedores v on v.id = a.proveedor_id;
+from adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
+where p.fuente_lineas = 'pagina'
+union all
+select 'archivo', a.id, a.publicacion_id, p.fecha, p.anio, p.tipo_procedimiento, p.numero,
+       p.inciso, p.unidad_ejecutora, p.inciso_norm, p.unidad_norm, p.estado, p.objeto, p.original_id,
+       a.item_nro, a.descripcion, a.cod_articulo, a.cantidad, a.unidad, a.precio_unitario,
+       a.monto_sin_impuestos, null,
+       coalesce(a.moneda, 'USD'), a.moneda is null, a.proveedor_id, v.nombre, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
+       (coalesce(p.tipo_procedimiento, '') like 'Venta/Arrendamiento%' or coalesce(a.precio_unitario, 0) < 0),
+       coalesce(abs(a.monto_sin_impuestos) >= case coalesce(a.moneda, 'USD') when 'UYU' then 3e9 when 'USD' then 1e8 when 'EUR' then 1e8 end, 0),
+       p.source_url
+from ocds_adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
+where p.fuente_lineas = 'archivo';
 
 -- The yearly views leave the state's sales out and keep the doubtful lines, counted in lineas_dudosas.
+-- total_con_impuestos is null unless every line has it.
 drop view if exists v_proveedor_anual;
 create view v_proveedor_anual as
 select proveedor_id, rut, proveedor, posible_persona_fisica, anio, moneda,
-       count(distinct publicacion_id) as publicaciones, count(*) as lineas, round(sum(monto), 2) as total, sum(monto_dudoso) as lineas_dudosas
-from v_adjudicaciones where es_venta = 0 group by proveedor_id, anio, moneda;
+       count(distinct publicacion_id) as publicaciones, count(*) as lineas, round(sum(monto_sin_impuestos), 2) as total_sin_impuestos,
+       case when count(*) = count(monto_con_impuestos) then round(sum(monto_con_impuestos), 2) end as total_con_impuestos,
+       sum(monto_dudoso) as lineas_dudosas
+from v_adjudicaciones where es_venta = 0 group by proveedor_id, rut, anio, moneda;
 
 drop view if exists v_comprador_anual;
 create view v_comprador_anual as
 select inciso_norm, inciso, anio, moneda, count(distinct publicacion_id) as publicaciones,
-       count(distinct proveedor_id) as proveedores, round(sum(monto), 2) as total, sum(monto_dudoso) as lineas_dudosas
+       count(distinct proveedor_id) as proveedores, round(sum(monto_sin_impuestos), 2) as total_sin_impuestos,
+       case when count(*) = count(monto_con_impuestos) then round(sum(monto_con_impuestos), 2) end as total_con_impuestos,
+       sum(monto_dudoso) as lineas_dudosas
 from v_adjudicaciones where es_venta = 0 group by inciso_norm, anio, moneda;
 
 -- Top suppliers of a buyer, or the buyers of a supplier: filter by inciso_norm or by rut.
 drop view if exists v_comprador_proveedor;
 create view v_comprador_proveedor as
 select inciso_norm, inciso, proveedor_id, rut, proveedor, posible_persona_fisica, anio, moneda,
-       count(distinct publicacion_id) as publicaciones, round(sum(monto), 2) as total, sum(monto_dudoso) as lineas_dudosas
-from v_adjudicaciones where es_venta = 0 group by inciso_norm, proveedor_id, anio, moneda;
+       count(distinct publicacion_id) as publicaciones, round(sum(monto_sin_impuestos), 2) as total_sin_impuestos,
+       case when count(*) = count(monto_con_impuestos) then round(sum(monto_con_impuestos), 2) end as total_con_impuestos,
+       sum(monto_dudoso) as lineas_dudosas
+from v_adjudicaciones where es_venta = 0 group by inciso_norm, proveedor_id, rut, anio, moneda;
 
 -- How much of what was awarded goes to RUTs of the register. Sales, money paid to the state (negative) and doubtful lines left out.
 drop view if exists v_cobertura_rupe;
 create view v_cobertura_rupe as
 select anio, moneda, count(distinct rut) as ruts, count(distinct case when en_rupe = 1 then rut end) as ruts_en_rupe,
-       round(sum(monto), 2) as total, round(sum(case when rut is not null then monto end), 2) as total_con_rut,
-       round(sum(case when en_rupe = 1 then monto end), 2) as total_en_rupe
-from v_adjudicaciones where es_venta = 0 and monto_dudoso = 0 and monto > 0 group by anio, moneda;
+       round(sum(monto_sin_impuestos), 2) as total, round(sum(case when rut is not null then monto_sin_impuestos end), 2) as total_con_rut,
+       round(sum(case when en_rupe = 1 then monto_sin_impuestos end), 2) as total_en_rupe
+from v_adjudicaciones where es_venta = 0 and monto_dudoso = 0 and monto_sin_impuestos > 0 group by anio, moneda;
+
+-- What each source covers. Years with fuente = 'pagina' only lack the purchases without a call: do not compare their totals with other years.
+drop view if exists v_cobertura_fuentes;
+create view v_cobertura_fuentes as
+select anio, clase, coalesce(fuente_lineas, fuente) as fuente, count(*) as publicaciones, min(fecha) as desde, max(fecha) as hasta
+from compras group by 1, 2, 3;
 
 drop view if exists v_publicaciones_estado;
 create view v_publicaciones_estado as
-select anio, clase, estado, count(*) as publicaciones from publicaciones group by anio, clase, estado;
+select anio, clase, estado, count(*) as publicaciones from compras group by anio, clase, estado;

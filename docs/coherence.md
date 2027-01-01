@@ -19,7 +19,7 @@ Two repositories and two databases, one set of conventions, so one chatbot can l
 2. When there is no RUT there (the resolution prints only a name), `rupe_find_supplier` with the distinctive words gives
    candidates. Show them; do not assume that equal names are one company.
 
-On 2026-12-31, of the 1,396 RUTs in the resolutions database, 273 are suppliers here, 144 of them suppliers of the
+On 2026-12-31, before the yearly files were loaded, of the 1,396 RUTs in the resolutions database, 273 are suppliers here, 144 of them suppliers of the
 Intendencia. The periods overlap only from October 2025
 (first resolution loaded) to mid-April 2026 (last publication).
 
@@ -84,6 +84,7 @@ The 327 matches above were measured with an earlier version of these steps.
 - Agency: `inciso_norm = 'INTENDENCIA DE MONTEVIDEO'`.
 - That agency has two units. The executive is `unidad_norm = 'INTENDENCIA DE MONTEVIDEO'`; the legislature is
   `unidad_norm = 'JUNTA DEPARTAMENTAL DE MONTEVIDEO'`. For the body that signs the resolutions use both conditions.
+- Most of its purchases (17 of 20 in 2024) are direct, without a call, and come from the yearly files without number or object: they can only be matched by company, date and amount.
 - Its publications have ids starting with `i`, and numbers with a letter: `D` direct purchase, `A` abbreviated tender,
   `P` public tender (`P176579/2025`).
 

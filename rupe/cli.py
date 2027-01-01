@@ -5,6 +5,8 @@ import importlib
 JOB_MODULES = [
     "rupe.jobs.replay",      # rupe scan / parse / replay
     "rupe.jobs.suppliers",   # rupe suppliers
+    "rupe.jobs.bulk",        # rupe bulk
+    "rupe.jobs.compare",     # rupe compare
     "rupe.jobs.export",      # rupe export-ruts
     "rupe.jobs.collect",     # rupe collect
     "rupe.jobs.files",       # rupe files

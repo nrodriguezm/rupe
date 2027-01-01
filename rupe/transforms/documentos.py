@@ -87,6 +87,21 @@ def documento(tipo: str, numero: str) -> tuple[str, str]:
     return tipo_doc, numero
 
 
+# Prefix of the official files ('R/219999990011') -> tipo_doc. Anything else is treated as a person's document.
+_LETRAS = {"R": "RUT", "C": "CI", "E": "CI_EXTRANJERA", "P": "PASAPORTE", "N": "NIE", "G": "GENERICO", "X": "EMPRESA_EXTRANJERA", "T": "TESORERIA"}
+
+
+def documento_ocds(identificador: str) -> tuple[str, str]:
+    """'R/219999990011' -> ('RUT', '219999990011')."""
+    letra, _, numero = identificador.partition("/")
+    tipo, numero = _LETRAS.get(letra.strip(), "OTRO"), " ".join(numero.split())
+    if tipo == "RUT":
+        return tipo, normalize_rut(numero) or numero
+    if tipo == "CI":
+        return tipo, re.sub(r"\D", "", numero) or numero
+    return tipo, numero
+
+
 # ---------------------------------------------------------------- is this supplier a natural person?
 
 _LEGAL = frozenset("SA SAS SRL LTDA LIMITADA CIA SC SCA SCS SAU INC LLC LTD CORP GMBH SL SPA BV NV AG PLC "

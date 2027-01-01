@@ -2,39 +2,35 @@
 
 ## State (2027-01-01)
 
+- ARCE's yearly files of 2024 and 2025 are loaded and joined with the pages: 245,242 outcomes of those two years instead of 61,509. [bulk.md](bulk.md) has the comparison.
 - Raw detail pages of publications dated 2024-01-02 to 2026-04-13 are parsed into SQLite (79,841 publications).
 - The RUPE register of November 2026 is loaded (118,726 rows).
 - The query tools run on spider1, loopback only. No chatbot uses them yet.
 - Nothing is collected since mid-April 2026. The collector is written and tested against a fake site, and **has never made a request
   to the real one**. The owner decides whether it runs.
 
-## Read this before crawling: there is an official bulk download
+## Sources, by period
 
-ARCE publishes the same calls and awards as open data, in the OCDS format. Found on 2027-01-01 from public documentation; nothing was
-downloaded, so the contents below are what ARCE documents, not something checked here.
-
-| Channel | What | Cost |
+| Period | Base | What is still needed |
 |---|---|---|
-| [Datos Históricos de Compras](https://catalogodatos.gub.uy/dataset/arce-datos-historicos-de-compras), open-data catalogue | One ZIP per year, 2002 to 2025, with one JSON of calls (`l-mm-yyyy`) and one of awards (`a-mm-yyyy`) per month: "toda la información histórica sobre las compras y contrataciones del Estado que han sido publicadas en el sitio web de ARCE, independientemente de su origen" | one download per year |
-| [OCDS service](https://www.gub.uy/agencia-reguladora-compras-estatales/datos-y-estadisticas/datos/open-contracting) on the procurement host | `/ocds/rss/yyyy/mm` lists the releases of a month, each with the address of its JSON, in real time | one request per release, like crawling |
+| Closed years with a file (2024, 2025) | the file | nothing. Do not crawl them again: the 9,752 calls without outcome have none in the files either |
+| 2026 | pages, only purchases with a call, until 13 April | the 2026 file, due in January or February 2027. It brings every outcome of the year, and those of the calls captured here |
+| Current year | the collector | see below |
+| Before 2024 | nothing loaded | the same dataset has a file per year since 2002; each takes under a minute and about 230 MB |
 
-- Awards carry the supplier: ARCE's mapping sheet fills `awards/suppliers/id` and `parties/identifier/id` with the type and number of its
-  document (so the RUT, and C.I. numbers too: they need the same care as here), plus lines, quantities, unit prices and currency.
-- `ocid` is `ocds-yfs5dr-<id>`, with the id used here: joining needs no guessing.
-- The ZIP of a year is published at the start of the next one (2025: 19 January 2026). The one of 2026, due in January 2027, would
-  cover the whole gap since April. Those of 2024 and 2025, already there, would tell which of the 9,752 calls without outcome had one.
-- Not in the service, according to its publication policy: framework agreements, centralized purchases, extensions and renewals. Whether
-  the yearly files have them is not stated.
+**The collector does less than it seemed.** It lists publications with the same address as the old one (`/consultas/rss/tipo-pub/ALL/...`), and the old one only brought purchases with a call, a
+quarter of the outcomes. Before relying on it for the current year, look at whether the site has a list of the purchases without a call, or use ARCE's OCDS service
+(`/ocds/rss/yyyy/mm` and one request per release, on the same host: about 400 a day), which its policy says includes them. Both need the owner's approval.
 
-**Recommendation:** load 2024 and 2025 from the ZIPs, compare them with what is here, wait for 2026, and use the collector only for what
-they lack and for the current year, about 100 pages a day.
+**What the collector gives that the files do not:** new days before the yearly file, losing bidders, objects, totals with taxes, and later adjustments of past awards.
 
 ## Next
 
-1. The owner decides between the bulk files, the collector, or both (above).
+1. The owner decides: wait for the 2026 file and load it (recommended), and whether the collector runs for 2027 in the meantime.
 2. Load both tool sets in the chatbot.
-3. The register is monthly: download the new CSV from its dataset page and run `rupe suppliers --csv FILE --source-url URL --downloaded DATE`.
-4. Look at the first further page of lines and at the first extension page that are fetched: their layouts are assumed (below).
+3. Each January and February look for the file of the year before: `rupe bulk --zip FILE --source-url URL --downloaded DATE`.
+4. The register is monthly: download the new CSV from its dataset page and run `rupe suppliers --csv FILE --source-url URL --downloaded DATE`, then `rupe export-ruts`.
+5. Look at the first further page of lines and at the first extension page that are fetched: their layouts are assumed (below).
 
 ## What the sites say about automated access (read on 2027-01-01)
 
@@ -59,8 +55,8 @@ they lack and for the current year, about 100 pages a day.
 - `run_attachment_ingest.py`: downloaded attachments.
 - The 24 h / 48 h scripts looped over the twelve months of 2025 and 2024 until no id was missing. They used a browser-like
   User-Agent, no delay between requests inside a job, and never read robots.txt. Do not run them again as they are.
-- Captures are one-off: a call captured before its award was never fetched again. That is why 9,752 calls of 2024 and 2025 have no
-  outcome here, which does not mean that they had none.
+- Captures are one-off: a call captured before its award was never fetched again. 9,752 calls of 2024 and 2025 have no
+  outcome here; the yearly files have none for them either.
 
 ## The collector: `rupe collect`
 
@@ -114,7 +110,7 @@ Plan computed on 2027-01-01 (5 s between requests, 0.7 s assumed per answer, 17 
 | Work | Requests | Time | Disk |
 |---|---|---|---|
 | Gap since 2026-04-13: 264 days listed, about 25,300 pages (96 a day) | 25,600 | 40 h | 430 MB |
-| Calls without outcome: 12,710 | 12,710 | 20 h | 216 MB |
+| Calls without outcome: 12,710 (2,958 without those of 2024 and 2025) | 12,710 | 20 h | 216 MB |
 | Missing lines of 193 publications | 458 | 1 h | 8 MB |
 | All of it | 38,700 | 61 h | 0.65 GB |
 | Extensions (optional): 7,493 | 7,493 | 12 h | 127 MB |
