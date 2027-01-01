@@ -258,8 +258,8 @@ def _one_supplier(conn, proveedor_id, rut, name) -> dict:
 
 
 _COVERAGE_NOTE = ("total_sin_impuestos is the sum of award lines without taxes, one per currency (never add currencies), without the state's own "
-                  "sales. Use it to compare and rank: it exists for every line. total_con_impuestos is null when any line comes from the yearly files, "
-                  "which do not have it. Amounts are as published: when lineas_dudosas > 0 the total contains an implausible line, probably a "
+                  "sales. Use it to compare and rank: it exists for every line. total_con_impuestos is null when any line lacks it: "
+                  "those of the yearly files, and the few without a quantity. Amounts are as published: when lineas_dudosas > 0 the total contains an implausible line, probably a "
                   "typing error in the source; say so and give the total without it. Mind coverage.aviso")
 _ARTICLES = "case when objeto is null then substr(group_concat(distinct descripcion), 1, 300) end"
 _TOTALS = ("round(sum(monto_sin_impuestos),2) total_sin_impuestos, "
@@ -267,12 +267,13 @@ _TOTALS = ("round(sum(monto_sin_impuestos),2) total_sin_impuestos, "
 
 
 def _coverage(conn) -> dict:
-    """Dates covered, and what is missing after the last yearly file."""
+    """Dates covered, and which years are partial."""
     low, high = conn.execute("select min(fecha), max(fecha) from compras").fetchone()
+    present = [r[0] for r in conn.execute("select distinct anio from compras where anio is not null order by 1")]
     years = [r[0] for r in conn.execute("select distinct anio from ocds_archivos where tipo = 'zip' order by 1")]
     out = {"fecha_min": low, "fecha_max": high, "anios_completos": years}
-    if high and int(high[:4]) not in years:
-        out["aviso"] = ("years not in anios_completos have only the purchases that had a published call: direct purchases without a call, and extensions, "
+    if partial := [y for y in present if y not in years]:
+        out["aviso"] = (f"{', '.join(map(str, partial))}: partial. Years not in anios_completos have only the purchases that had a published call: direct purchases without a call, and extensions, "
                         "are missing. In the complete years those are three of every four outcomes and most of the money. Do not compare their totals "
                         "with other years, and say that they are partial")
     return out
@@ -292,7 +293,7 @@ _NOTES = [
     "moneda_inferida = 1: the file has no currency for the line and USD is inferred (on the pages, 99.9 % of those lines are USD). moneda = 'UYI': the file uses "
     "that one code for both UR and UI; do not convert it.",
     "clase = 'llamado' is a call for offers without a known outcome; clase = 'resultado' is an outcome. estado of an outcome: from the pages "
-    "adjudicada_totalmente, adjudicada_parcialmente, desierta, sin_efecto, ofertas_rechazadas; from the files only adjudicada or sin_adjudicacion. For all "
+    "adjudicada_totalmente, adjudicada_parcialmente, desierta, sin_efecto, ofertas_rechazadas, lista_corta_seleccionada; from the files only adjudicada or sin_adjudicacion. For all "
     "awards use estado like 'adjudicada%'.",
     "When fuente = 'archivo' most outcomes have no objeto, tipo_procedimiento or numero (the file does not say them): show articulos, what was bought. To "
     "count by procedure say how many have none.",
@@ -423,12 +424,13 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
                               f"{_TOTALS} from v_adjudicaciones where {full} group by proveedor_id, moneda", params2)
         # one ranking per currency; individuals are one line
         top, people = [], {}
+        shared = dict(conn.execute("select moneda, count(distinct publicacion_id) from v_adjudicaciones "       # one may have several individuals
+                                   f"where {full} and posible_persona_fisica = 1 group by 1", params2).fetchall())
         for row in ranking:
             if row.pop("posible_persona_fisica"):
                 group = people.setdefault(row["moneda"], {"proveedor": "(personas físicas)", "moneda": row["moneda"], "proveedores": 0,
-                                                          "publicaciones": 0, "total_sin_impuestos": 0.0, "lineas_dudosas": 0})
+                                                          "publicaciones": shared.get(row["moneda"], 0), "total_sin_impuestos": 0.0, "lineas_dudosas": 0})
                 group["proveedores"] += 1
-                group["publicaciones"] += row["publicaciones"]
                 group["lineas_dudosas"] += row["lineas_dudosas"]
                 group["total_sin_impuestos"] = round(group["total_sin_impuestos"] + (row["total_sin_impuestos"] or 0), 2)
             else:
@@ -490,7 +492,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
     try:
         found = _rows(conn, "select c.id as publicacion_id, c.clase, c.estado, c.fuente, c.fuente_lineas, c.tipo_procedimiento, c.numero, c.inciso, "
                             "c.unidad_ejecutora, c.objeto, c.articulos, c.fecha as fecha_publicacion, c.recepcion_ofertas, p.numero_resolucion, "
-                            "p.fecha_resolucion, c.fecha_compra, c.monto_total, c.moneda, c.n_items, c.lineas_faltantes, p.suma_items, c.cuadra, p.capturado, "
+                            "p.fecha_resolucion, c.fecha_compra, c.monto_total, c.moneda, c.n_items, c.lineas_faltantes, case when c.fuente_lineas = 'pagina' then p.suma_items end as suma_items, c.cuadra, p.capturado, "
                             "c.original_id, c.source_url from compras c left join publicaciones p on p.id = c.id where c.id = ?", (publicacion_id.strip(),))
         if not found:
             raise ToolError("not_found", f"no publication {publicacion_id!r}", "ids look like '1331596' or 'i416897'; use rupe_search_publications")
@@ -511,8 +513,8 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
         pub["related"] = _rows(conn, "select tipo, etiqueta, relacionada_id, fecha, monto, moneda from relaciones where publicacion_id = ?", (pid,))
         pub["attachments"] = _rows(conn, "select tipo, nombre, tamano, 'https://www.comprasestatales.gub.uy' || url as url from adjuntos "
                                          "where publicacion_id = ?", (pid,))
-        if not pub["attachments"]:
-            pub["attachments"] = _rows(conn, "select 'resolucion' as tipo, documento_url as url from ocds_resultados "
+        if not pub["attachments"] or pub["fuente_lineas"] == "archivo":
+            pub["attachments"] += _rows(conn, "select 'resolucion' as tipo, documento_url as url from ocds_resultados "
                                              "where publicacion_id = ? and documento_url is not null", (pid,))
         return pub
     finally:
@@ -576,7 +578,7 @@ TOOLS: list[Tool] = [
                "buyer": _BUYER, "clase": {"type": "string", "enum": ["llamado", "resultado"], "description": "Call for offers, or outcome."},
                "estado": {"type": "string", "enum": ["llamado", "adjudicada_totalmente", "adjudicada_parcialmente", "sin_efecto", "desierta", "ofertas_rechazadas", "lista_corta_seleccionada",
                                                       "adjudicada", "sin_adjudicacion", "llamado_cancelado"],
-                          "description": "The last three are the only ones of publications that come from the yearly files; use clase to get every outcome."},
+                          "description": "Publications that come from the yearly files only have llamado and the last three; use clase to get every outcome."},
                "date_from": _FROM, "date_to": _TO, "limit": _LIMIT_P}),
          search_publications),
     Tool("rupe_get_publication",

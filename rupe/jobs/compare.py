@@ -33,7 +33,7 @@ REPORTS = {
               select p.anio, case when o.publicacion_id is null then 'pagina' else 'ambas' end as fuente, p.estado from publicaciones p
                 left join ocds_resultados o on o.publicacion_id = p.id where p.clase = 'resultado' and p.anio in {YEARS}
               union all select o.anio, case when l.publicacion_id is null then 'archivo, sin llamado' else 'archivo, con llamado' end, o.estado from ocds_resultados o
-                left join ocds_llamados l on l.publicacion_id = o.publicacion_id where not exists (select 1 from publicaciones p where p.id = o.publicacion_id))
+                left join ocds_llamados l on l.publicacion_id = o.publicacion_id where not exists (select 1 from publicaciones p where p.id = o.publicacion_id and p.clase = 'resultado'))
             group by 1, 2, 3 order by 1, 2, 4 desc""",
     "Calls of the pages without outcome, and whether the files have one":
         f"""select p.anio, count(*) as sin_resultado, sum(o.publicacion_id is not null) as con_resultado_en_archivo, sum(l.publicacion_id is not null) as llamado_en_archivo,
@@ -57,7 +57,7 @@ REPORTS = {
     "Awarded without taxes, no sales, no doubtful lines: publications that are on the pages, and only in the files": """
         select v.anio, v.moneda, sum(p.id is not null) as lineas_en_paginas, round(sum(case when p.id is not null then v.monto_sin_impuestos end), 2) as en_paginas,
           sum(p.id is null) as lineas_solo_archivo, round(sum(case when p.id is null then v.monto_sin_impuestos end), 2) as solo_archivo
-        from v_adjudicaciones v left join publicaciones p on p.id = v.publicacion_id
+        from v_adjudicaciones v left join publicaciones p on p.id = v.publicacion_id and p.clase = 'resultado'
         where v.es_venta = 0 and v.monto_dudoso = 0 and v.moneda in ('UYU', 'USD', 'EUR') group by 1, 2""",
     "Doubtful lines": """
         select publicacion_id, fuente, fecha, inciso, substr(descripcion, 1, 40) as descripcion, cantidad, precio_unitario, moneda, moneda_inferida, monto_sin_impuestos
@@ -66,7 +66,7 @@ REPORTS = {
 
 
 def reports(conn):
-    conn.executescript(_SETUP)
+    conn.executescript("".join(f"drop table if exists temp.{t};" for t in ("ambas", "lp", "la", "montos")) + _SETUP)
     for title, sql in REPORTS.items():
         cur = conn.execute(sql)
         yield title, [d[0] for d in cur.description], [list(r) for r in cur.fetchall()]

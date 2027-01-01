@@ -91,7 +91,7 @@ def dump(conn, tables):
 def test_supplier_ids():
     assert documento_ocds("R/ 219999990016") == ("RUT", "219999990016") and documento_ocds("R/19999990013") == ("RUT", "019999990013")
     assert documento_ocds("C/9.999.999-9") == ("CI", "99999999") and documento_ocds("X/ARG20-1") == ("EMPRESA_EXTRANJERA", "ARG20-1")
-    assert documento_ocds("Z/123") == ("OTRO", "123") and documento_ocds("123") == ("OTRO", "")
+    assert documento_ocds("Z/123") == ("OTRO", "123") and documento_ocds("123") == ("OTRO", "123")
 
 
 def test_load(both):
@@ -267,3 +267,57 @@ def test_a_concession_is_income(both):
     both.execute("update adjudicaciones set precio_unitario = -5 where publicacion_id = '900001' and orden = 1")
     suppliers.build(both)
     assert rows(both, "select es_venta, monto_sin_impuestos from v_adjudicaciones where publicacion_id = '900001' order by item_nro") == [(1, -50.0), (0, 1000.0)]
+
+
+def test_a_year_from_a_renamed_file_replaces_the_old_one(both, tmp_path, awards):
+    from rupe.jobs import compare
+
+    bulk.load(both, make_zip(tmp_path / "ocds-2024-v2.zip", awards))
+    both.commit()
+    assert rows(both, "select archivo from ocds_archivos where tipo = 'zip'") == [("ocds-2024-v2.zip",)]
+    for _ in range(2):                                  # also: it can be asked twice on one connection
+        found = {title: r for title, _, r in compare.reports(both)}
+    assert found["Outcomes with lines in both: suppliers and lines"][0][3] == 1
+
+
+def test_cancelled_awards_that_keep_their_lines_are_not_awards(both, tmp_path):
+    release = award("800050", (FERRETERIA, [line(1, "CLAVO IMAGINARIO", 1.0, 5.0)]))
+    release["awards"][0]["status"] = "cancelled"
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [release]))
+    suppliers.build(both)
+    assert rows(both, "select estado, n_items from compras where id = '800050'") == [("sin_adjudicacion", 1)]
+    assert rows(both, "select count(*) from v_adjudicaciones where publicacion_id = '800050'") == [(0,)]
+    assert len(call_tool("rupe_get_publication", {"publicacion_id": "800050"})["awards"]) == 1
+
+
+def test_a_newer_file_replaces_the_totals_and_sees_a_change_of_supplier(both, tmp_path):
+    set_page(both, "i900003", capturado="2024-08-01T00:00:00Z")
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [cancelled("i900003")]))
+    suppliers.build(both)
+    assert rows(both, "select estado, monto_total, moneda, fecha_compra from compras where id = 'i900003'") == [("sin_adjudicacion", None, None, None)]
+    [(n, total)] = rows(both, "select count(*), sum(cantidad * precio_unitario) from adjudicaciones where publicacion_id = '900001'")
+    set_page(both, "900001", capturado="2024-08-01T00:00:00Z")
+    lines = [line(k + 1, "AMBULANCIA", 1.0, total if k == 0 else 0.0) for k in range(n)]
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [award("900001", (PERSONA, lines))]))
+    suppliers.build(both)
+    assert rows(both, "select fuente_lineas from compras where id = '900001'") == [("archivo",)]
+
+
+def test_supplier_ids_out_of_shape():
+    assert documento_ocds("r/219999990016") == ("RUT", "219999990016") and documento_ocds("c/123")[0] == "CI"
+
+
+def test_a_page_completed_by_the_file(both, tmp_path):
+    lines = [line(k, "TORNILLO FICTICIO", 1.0, 2.0) for k in range(1, 4)]
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [award("i900003", (FERRETERIA, lines), (PERSONA, lines), (("C/88888888", "GOMEZ INEXISTENTE JUAN"), lines))]))
+    set_page(both, "i900003", paginas_items=2)
+    suppliers.build(both)
+    pub = call_tool("rupe_get_publication", {"publicacion_id": "i900003"})
+    assert (pub["fuente"], pub["fuente_lineas"], pub["suma_items"], len(pub["awards"])) == ("pagina", "archivo", None, 9)
+    assert "https://example.org/acta_i900003.pdf" in [a["url"] for a in pub["attachments"]]
+    people = call_tool("rupe_buyer_awards", {"buyer": pub["inciso"], "date_to": "2024-12-31"})["natural_persons"]
+    assert [(p["proveedores"], p["publicaciones"]) for p in people if p["moneda"] == "UYU"] == [(2, 1)]
+
+
+def test_a_rut_as_short_as_an_identity_card_is_not_readable():
+    assert documento_ocds("R/99999999") == ("OTRO", "99999999") and documento_ocds("R/9999999999")[0] == "RUT"

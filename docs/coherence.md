@@ -60,8 +60,16 @@ of each RUT (`rut_fuente = 'rupe_nombre'`) so that it can be told from one print
 
 `rupe export-ruts [--dir DIR]` writes `ruts.csv` (default `$RUPE_DATA_DIR/export/`, on spider1 `~/rupe-data/export/ruts.csv`): UTF-8, comma, header
 `rut,nombre,estado,nombre_norm`, one row per RUT of the register with a right check digit, ordered by RUT. Run it again after loading a new
-month. It has no C.I. rows, no foreign numbers and no addresses; it does have individuals who trade under their own name with a RUT, so the
-file stays out of the repository.
+month. **Companies and organisations only**: no C.I. rows, no foreign numbers, no addresses, and no sole proprietors, who hold a RUT with 12 digits like any company.
+
+Who stays is decided by the name (`es_organizacion` in `rupe/transforms/documentos.py`), and a name that says nothing is a person. A row is kept when its name has:
+
+- a legal form (`SA`, `SAS`, `SRL`, `SC`, `Y CIA`, `SUCURSAL`, ...), after the steps below, so that `S.A.` counts; or
+- a word of organisations (`COOPERATIVA`, `ASOCIACION`, `CLUB`, `FUNDACION`, `INTENDENCIA`, `VIVIENDA`, `EDIFICIO`, ...).
+
+Words that are also surnames or given names here do not count alone: `CAMARA`, `IGLESIA`, `CAJA`, `BANCO`, `URUGUAY`, `MERCADO`, `BAUTISTA`. Of the 107,458 right RUTs of November 2026,
+38,393 stay and 69,065 are left out. Samples of 50 of each were read: no person among the kept, no organisation among the dropped. The cost is a few hundred real organisations with
+nothing in the name to tell (`AGAPE`, `MANOS DEL URUGUAY`); look for those with the query tools. The rule is by name, so a stray person is possible.
 
 - `nombre`: the register's name, as printed there. `estado`: `ACTIVO`, `EN INGRESO`, `BAJA DGI`, `BAJA VOLUNTARIA`.
 - `nombre_norm`: the comparison key, **not** the `*_norm` of the databases (which keep punctuation and the legal form). Apply the same steps to

@@ -35,6 +35,7 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
   `objeto`. `original_id`: this is an extension of that publication. Full text: `compras_fts`.
 - `v_adjudicaciones`: one row per award line, joined with its publication and supplier. `monto_sin_impuestos` in every line; `monto_con_impuestos` only from the pages.
 - `v_proveedor_anual`, `v_comprador_anual`, `v_comprador_proveedor`, `v_publicaciones_estado`, `v_cobertura_rupe`, `v_cobertura_fuentes`.
+- `v_lineas`: every line as published, also those of void or rejected outcomes and short lists, which `v_adjudicaciones` leaves out.
 - `proveedores`: one row per document. `rut` is filled only for RUTs. `nombre` is the register's when the RUT is in it (`en_rupe = 1`), else
   the spelling seen most; `proveedor_nombres` has every spelling seen. `en_rupe = 0`: the RUT is not in the register. `rupe_estado`: its status there.
 - `participantes` (bidders, losers included; pages only), `relaciones` (extensions, renewals, adjustments printed on the page), `adjuntos` (links on the page),
@@ -52,7 +53,7 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
 | 2024, 2025 | every outcome: 134,916 and 110,063 | only purchases with a published call: 30,861 and 30,648 outcomes |
 | 2026 | none yet | the same, until 2026-04-13 |
 
-**Totals of 2026 are partial and cannot be compared with 2024 or 2025.** Every tool says so in `coverage.aviso`. Details: [bulk.md](bulk.md).
+**Totals of 2026 are partial and cannot be compared with 2024 or 2025.** The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
 
 ## The RUPE register
 
@@ -85,7 +86,7 @@ What is missing from the amounts is foreign companies (ANCAP buys its crude oil 
 2. Use `monto_sin_impuestos`. `monto_con_impuestos` is null for lines of the files: a sum of it is not a total. Do not add taxes by estimate: the rate varies (22 %, 10 %, none).
 3. `moneda_inferida = 1`: the file gives no currency; it is shown as USD because 99.9 % of such lines are USD on the pages. `moneda = 'UYI'` is UR **or** UI: the file does not tell.
 4. `es_venta = 1` is the state selling, letting or granting a concession: negative prices, income. The yearly views and the tools leave it out.
-5. `monto_dudoso = 1` is a line of UYU 3,000 million or more (100 million USD / EUR). There are nine: seven of UTE, one of ANCAP and one of a hospital service.
+5. `monto_dudoso = 1` is a line of UYU 3,000 million or more, without taxes (100 million USD / EUR). There are nine: seven of UTE, one of ANCAP and one of a hospital service.
    A total typed as a quantity or a price is the likely reason. They are kept, counted in `lineas_dudosas`, and dominate any total that
    includes them. Quote the total without them and say so.
 6. Smaller errors are not marked: look at the largest lines behind a total. `i410825` (OSE, 2024) is UYU 30,266 million with many repeated lines, a third of that year.

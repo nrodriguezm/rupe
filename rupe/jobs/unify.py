@@ -31,13 +31,17 @@ _COMPRADORES = """
 # Per publication present in both: does the file say something else than the page, and is it newer?
 _FUENTES = """
     create temp table fuentes as
-    with h as (select publicacion_id as id, count(*) as n, sum(cantidad * precio_unitario) as t from adjudicaciones group by 1),
-         f as (select publicacion_id as id, count(*) as n, sum(monto_sin_impuestos) as t from ocds_adjudicaciones group by 1)
+    with h as (select publicacion_id as id, count(*) as n, sum(round(cantidad * precio_unitario, 2)) as t,
+                      group_concat(distinct proveedor_id order by proveedor_id) as quien from adjudicaciones group by 1),
+         f as (select publicacion_id as id, count(*) as n, sum(monto_sin_impuestos) as t,
+                      group_concat(distinct proveedor_id order by proveedor_id) as quien from ocds_adjudicaciones group by 1)
     select p.id, case
         when p.clase = 'llamado' then 'archivo'
         when p.paginas_items > p.paginas_capturadas and coalesce(f.n, 0) > coalesce(h.n, 0) then 'archivo'
-        when a.generado > p.capturado and (coalesce(f.n, 0) <> coalesce(h.n, 0) or abs(coalesce(f.t, 0) - coalesce(h.t, 0)) > 1) then 'archivo'
-        else 'pagina' end as lineas
+        when a.generado > p.capturado and ((p.estado like 'adjudicada%') <> (r.estado = 'adjudicada') or r.estado = 'adjudicada' and (
+          coalesce(f.n, 0) <> coalesce(h.n, 0) or abs(coalesce(f.t, 0) - coalesce(h.t, 0)) > 1 or f.quien is not h.quien)) then 'archivo'
+        else 'pagina' end as lineas,
+      p.clase = 'llamado' or a.generado > p.capturado as reemplaza
     from publicaciones p join ocds_resultados r on r.publicacion_id = p.id
     left join (select anio, max(generado) as generado from ocds_archivos where tipo = 'zip' group by 1) a on a.anio = r.archivo_anio
     left join h on h.id = p.id left join f on f.id = p.id"""
@@ -54,8 +58,9 @@ _PAGINAS = f"""
       case when u.lineas = 'archivo' then r.fecha else p.fecha_publicacion end, case when u.lineas = 'archivo' then r.hora else p.hora_publicacion end,
       case when u.lineas = 'archivo' then r.anio else p.anio end, p.recepcion_ofertas,
       case when u.lineas = 'archivo' and (p.clase = 'llamado' or (p.estado like 'adjudicada%') <> (r.estado = 'adjudicada')) then r.estado else p.estado end,
-      case when u.lineas = 'archivo' then coalesce(r.fecha_compra, p.fecha_compra) else p.fecha_compra end,
-      case when p.clase = 'llamado' then r.monto_total else p.monto_total end, case when p.clase = 'llamado' then r.moneda else p.moneda end,
+      case when u.lineas = 'archivo' and u.reemplaza then r.fecha_compra else p.fecha_compra end,
+      case when u.lineas = 'archivo' and u.reemplaza then r.monto_total else p.monto_total end,
+      case when u.lineas = 'archivo' and u.reemplaza then r.moneda else p.moneda end,
       case when u.lineas = 'archivo' then r.n_items else p.n_items end,
       case when u.lineas = 'archivo' then 0 else p.paginas_items > p.paginas_capturadas end,
       case when u.lineas = 'archivo' then null else p.cuadra end, e.publicacion_id, p.source_url
@@ -80,11 +85,11 @@ _ARCHIVOS = f"""
 # Descriptions to search and to show in place of a missing object.
 _ARTICULOS = """
     create temp table textos as select publicacion_id as id, group_concat(descripcion, char(10)) as items from (
-      select distinct x.publicacion_id, x.descripcion from (
+      select x.publicacion_id, x.descripcion, min(x.orden) as orden from (
         select publicacion_id, orden, descripcion from ocds_adjudicaciones
         union all select i.publicacion_id, i.orden, i.descripcion from ocds_items_llamado i
           where not exists (select 1 from ocds_resultados r where r.publicacion_id = i.publicacion_id and r.n_items > 0)) x
-      join compras c on c.id = x.publicacion_id and c.fuente = 'archivo' where x.descripcion is not null) group by 1"""
+      join compras c on c.id = x.publicacion_id and 'archivo' in (c.fuente, c.fuente_lineas) where x.descripcion is not null group by 1, 2 order by 1, 3) group by 1"""
 
 
 def build(conn) -> dict:
@@ -113,8 +118,8 @@ def build(conn) -> dict:
     ddl = conn.execute("select sql from sqlite_master where name = 'compras_fts'").fetchone()[0]
     conn.execute("drop table compras_fts")        # much faster than deleting its rows
     conn.execute(ddl)
-    conn.execute("insert into compras_fts (rowid, objeto, items, comprador) select c.pid, f.objeto, f.items, f.comprador from compras c "
-                 "join publicaciones p on p.id = c.id join publicaciones_fts f on f.rowid = p.pid")
+    conn.execute("insert into compras_fts (rowid, objeto, items, comprador) select c.pid, f.objeto, concat_ws(char(10), f.items, t.items), f.comprador "
+                 "from compras c join publicaciones p on p.id = c.id join publicaciones_fts f on f.rowid = p.pid left join temp.textos t on t.id = c.id")
     conn.execute("insert into compras_fts (rowid, objeto, items, comprador) select c.pid, c.objeto, t.items, "
                  "concat_ws(' | ', c.inciso, c.unidad_ejecutora) from compras c left join temp.textos t on t.id = c.id where c.fuente = 'archivo'")
     conn.commit()

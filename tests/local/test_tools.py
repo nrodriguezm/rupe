@@ -65,11 +65,11 @@ def test_supplier_tools(database):
 
 
 def test_state_sales_and_implausible_lines(database):
-    database.execute("update adjudicaciones set monto_total = 2e10 where publicacion_id = '900001' and proveedor_rut is not null")
+    database.execute("update adjudicaciones set precio_unitario = 1e9, monto_total = 2e10 where publicacion_id = '900001' and proveedor_rut is not null")
     database.execute("update publicaciones set tipo_procedimiento = 'Venta/Arrendamiento por Remate' where id = 'i900003'")
     suppliers.build(database)
     result = call_tool("rupe_supplier_awards", {"rut": "219999990016"})
-    assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total_sin_impuestos": 1000.0, "total_con_impuestos": 2e10, "lineas_dudosas": 1}]
+    assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total_sin_impuestos": 1e10, "total_con_impuestos": 2e10, "lineas_dudosas": 1}]
     assert sql("select anio, lineas_dudosas from v_comprador_anual")["rows"] == [[2026, 1]]
 
 

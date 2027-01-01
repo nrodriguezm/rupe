@@ -76,9 +76,10 @@ def read_outcome(release: dict, year: int, member: str) -> tuple[dict, list[dict
             line, price = _line(item, len(lines) + 1), value.get("amount")
             total = round(line["cantidad"] * price, 2) if price is not None and line["cantidad"] is not None else None
             lines.append(line | {"tipo_doc": tipo, "doc": doc, "nombre": clean(suppliers[0].get("name")) or None, "precio_unitario": price,
-                                 "monto_sin_impuestos": total, "moneda": value.get("currency")})
+                                 "monto_sin_impuestos": total, "moneda": value.get("currency") or None})
     values = [a["value"] for a in awards if a.get("value")]
-    won = bool(lines) or any(a.get("status") == "active" and a.get("value") for a in awards)
+    # cancelled and rejected awards may still carry their lines, and short lists (pending) do, as on the pages
+    won = any(a.get("status") == "active" and (a.get("value") or a.get("items")) for a in awards)
     return _common(release, year, member) | {
         "estado": "adjudicada" if won else "sin_adjudicacion",
         "fecha_compra": min((d for a in awards if a.get("suppliers") and (d := _stamp(a.get("date"))[0])), default=None),
@@ -127,7 +128,7 @@ def load(conn, path: Path, source_url: str | None = None, downloaded: str | None
                 for line in lines:
                     if kind == "a":
                         line = {"proveedor_id": suppliers.get(line), "proveedor_nombre": line.pop("nombre"),
-                                "proveedor_rut": line["doc"] if line["tipo_doc"] == "RUT" and len(line["doc"]) == 12 else None, **line}
+                                "proveedor_rut": line["doc"] if line["tipo_doc"] == "RUT" and re.fullmatch(r"\d{12}", line["doc"]) else None, **line}
                         del line["tipo_doc"], line["doc"]
                     _insert(conn, lines_table, {"publicacion_id": row["publicacion_id"], **line})
     for key, table in (("llamados", "ocds_llamados"), ("resultados", "ocds_resultados")):
@@ -141,7 +142,8 @@ def _record(conn, path: Path, tipo: str, source_url, downloaded, anio=None, gene
     with path.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
     old = conn.execute("select source_url, descargado from ocds_archivos where archivo = ? and sha256 = ?", (path.name, digest)).fetchone()
-    conn.execute("delete from ocds_archivos where archivo = ?", (path.name,))
+    # one ZIP per year, whatever its name: its rows replaced those of the one before
+    conn.execute("delete from ocds_archivos where archivo = ? or (tipo = 'zip' and ? = 'zip' and anio = ?)", (path.name, tipo, anio))
     conn.execute("insert into ocds_archivos (archivo, tipo, anio, source_url, descargado, sha256, bytes, generado, releases) values (?,?,?,?,?,?,?,?,?)",
                  (path.name, tipo, anio, source_url or (old and old[0]), downloaded or (old and old[1]), digest, path.stat().st_size, generado, releases))
 

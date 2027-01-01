@@ -363,9 +363,10 @@ create table if not exists pipeline_runs (
 -- monto_sin_impuestos = cantidad x precio_unitario, in both. monto_con_impuestos is only printed on the pages: null when fuente = 'archivo'.
 -- moneda_inferida = 1: the file leaves the currency out when it is a dollar of another exchange rate; on the pages those lines are USD.
 -- moneda 'UYI' (files): the file gives this one code to both UR and UI.
+-- Outcomes declared void or rejected, and short lists, may print lines: they are in v_lineas and not here.
 -- es_venta = 1: the state sells, lets or grants a concession (any line with a negative price): that money is income.
--- monto_dudoso = 1: a single line of UYU 3,000 million or more (100 million USD / EUR): implausible, to be checked
--- against the attached resolution. The largest plausible lines of 2024-2026 are UYU 1,858 million and USD 98 million.
+-- monto_dudoso = 1: a single line, without taxes, of UYU 3,000 million or more (100 million USD / EUR): implausible, to be checked
+-- against the attached resolution. The largest plausible lines of 2024-2026 are UYU 1,858 million and USD 92 million.
 drop view if exists v_lineas;
 create view v_lineas as
 select 'pagina' as fuente, a.id as linea_id, a.publicacion_id, a.item_nro, a.descripcion, a.caracteristicas, a.cod_articulo, a.cantidad, a.unidad,
@@ -387,10 +388,10 @@ select 'pagina' as fuente, a.id as linea_id, a.publicacion_id, p.fecha, p.anio, 
        round(a.cantidad * a.precio_unitario, 2) as monto_sin_impuestos, a.monto_total as monto_con_impuestos,
        a.moneda, 0 as moneda_inferida, a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
        (coalesce(p.tipo_procedimiento, '') like 'Venta/Arrendamiento%' or coalesce(a.precio_unitario, 0) < 0) as es_venta,
-       coalesce(abs(a.monto_total) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 1e8 when 'EUR' then 1e8 end, 0) as monto_dudoso,
+       coalesce(abs(coalesce(a.cantidad * a.precio_unitario, a.monto_total)) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 1e8 when 'EUR' then 1e8 end, 0) as monto_dudoso,
        p.source_url
 from adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
-where p.fuente_lineas = 'pagina'
+where p.fuente_lineas = 'pagina' and p.estado like 'adjudicada%'
 union all
 select 'archivo', a.id, a.publicacion_id, p.fecha, p.anio, p.tipo_procedimiento, p.numero,
        p.inciso, p.unidad_ejecutora, p.inciso_norm, p.unidad_norm, p.estado, p.objeto, p.original_id,
@@ -401,7 +402,7 @@ select 'archivo', a.id, a.publicacion_id, p.fecha, p.anio, p.tipo_procedimiento,
        coalesce(abs(a.monto_sin_impuestos) >= case coalesce(a.moneda, 'USD') when 'UYU' then 3e9 when 'USD' then 1e8 when 'EUR' then 1e8 end, 0),
        p.source_url
 from ocds_adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
-where p.fuente_lineas = 'archivo';
+where p.fuente_lineas = 'archivo' and p.estado like 'adjudicada%';
 
 -- The yearly views leave the state's sales out and keep the doubtful lines, counted in lineas_dudosas.
 -- total_con_impuestos is null unless every line has it.

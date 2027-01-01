@@ -66,8 +66,8 @@ month (`rupe compare`).
 **Calls without outcome: 9,752 on the pages, and none of them has one in the files.** The pages were captured in April 2026, after both files were made, so these
 calls really had no published outcome. 507 are marked `cancelled` in the files, which the pages do not show.
 
-**Outcomes in both** (61,246): same date in all; same unit in 61,191 (the other 55 are one faculty that changed its name); same answer to "was there an award" in 61,138.
-Of the other 108, 91 are awards that the page shows with a total of zero and no lines.
+**Outcomes in both** (61,246): same date in all; same unit in 61,191 (the other 55 are one faculty that changed its name); same answer to "was there an award" in 61,153.
+Of the other 93, 91 are awards that the page shows with a total of zero and no lines.
 
 **Outcomes with lines in both** (54,592):
 
@@ -104,8 +104,8 @@ that repeat another one. They may be different areas or a loading error; the fil
 
 | | on the pages too | only in the files |
 |---|---|---|
-| 2024 UYU | 16,302 million | 83,600 million |
-| 2025 UYU | 29,219 million | 35,713 million |
+| 2024 UYU | 16,300 million | 83,600 million |
+| 2025 UYU | 29,216 million | 35,713 million |
 | 2024 USD | 115 million | 2,167 million |
 | 2025 USD | 166 million | 2,149 million |
 
@@ -127,7 +127,8 @@ A concession that pays the Intendencia (UYU 957 million, 2025) counted as negati
 2. Outcome and lines (`fuente_lineas`): the page, because it has the totals with taxes, except when
    - the page is still a call and the file has the outcome;
    - the page lacks lines and the file has more (118 publications);
-   - the file is newer than the page and its lines say something else (none today; it will matter with the 2026 file).
+   - the file is newer than the page and its outcome, lines or suppliers say something else (none today; it will matter with the 2026 file).
+3. Void or rejected outcomes and short lists may carry lines in both sources. They are in `v_lineas` and do not count as awards.
 
 The source tables (`publicaciones`, `adjudicaciones`, ..., `ocds_*`) are not changed by this, and `compras` is rebuilt by `rupe suppliers`, `rupe replay` and `rupe bulk`.
 
