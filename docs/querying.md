@@ -39,7 +39,7 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
 - `proveedores`: one row per document. `rut` is filled only for RUTs. `nombre` is the register's when the RUT is in it (`en_rupe = 1`), else
   the spelling seen most; `proveedor_nombres` has every spelling seen. `en_rupe = 0`: the RUT is not in the register. `rupe_estado`: its status there.
 - `participantes` (bidders, losers included; pages only), `relaciones` (extensions, renewals, adjustments printed on the page), `adjuntos` (links on the page),
-  `archivos` (files on disk), `rupe_registro` (the register, below), `rupe_archivos` and `ocds_archivos` (which files they came from).
+  `rupe_registro` (the register, below), `rupe_archivos` and `ocds_archivos` (which files they came from).
 
 **The tables of each source, for checking.** Never add one to the other: most publications of the pages are in both.
 
@@ -112,9 +112,19 @@ rupe tool rupe_buyer_awards '{"buyer": "hospital maciel", "date_from": "2026-01-
 
 ## Safety and privacy
 
-- The file is opened `mode=ro`, with `query_only`, no `ATTACH`, and an authorizer that allows reads only.
-- C.I. and other personal document numbers are stored in `documentos_personales`, which the authorizer refuses to read.
-  Tools see the type of document and an opaque reference (`P-12`).
-- Over HTTP, C.I. numbers printed inside free text are masked too, and a result over the size cap is replaced by an error.
-- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings.
+Three barriers for the document numbers of persons:
+
+1. **The HTTP server only answers from the copy made by `rupe publish`.** That copy has no `documentos_personales`, `raw_files`, `raw_items`, `archivos` or `pipeline_runs`, and C.I.
+   numbers are taken out of its texts and of its full-text index.
+2. **A query can read the tables listed in `PUBLIC_TABLES`, `PUBLIC_VIEWS` and `PUBLIC_FTS`** (`rupe/tools/core.py`) and nothing else. A new table must be added to one
+   of the lists, or a test and `rupe publish` fail. The only PRAGMAs are `table_info` and `table_xinfo`.
+3. **Results are masked again** before they leave. If the list of numbers cannot be read, the answer is an error.
+
+Also:
+
+- The file is opened `mode=ro`, with `query_only` and no `ATTACH`.
+- Tools see the type of a personal document and an opaque reference (`P-12`).
+- Limits: 10 s and 20,000 characters per query, 60 columns, 200 KB per value, a million characters per result (200,000 over HTTP), 300 MB of memory, three tools at a time.
+- From the shell (`rupe sql`, `rupe tool`) and over stdio the full database is used: barrier 2 applies, and 3 only with `RUPE_MASK_CI=1`.
+- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers are not.
 - Contact names, e-mails and phones on the pages and in the files are not extracted; the register's fiscal address is not loaded.

@@ -8,6 +8,7 @@ JOB_MODULES = [
     "rupe.jobs.bulk",        # rupe bulk
     "rupe.jobs.compare",     # rupe compare
     "rupe.jobs.export",      # rupe export-ruts
+    "rupe.jobs.publish",     # rupe publish
     "rupe.jobs.collect",     # rupe collect
     "rupe.jobs.files",       # rupe files
     "rupe.jobs.stats",       # rupe stats

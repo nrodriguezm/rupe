@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
+import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
@@ -26,12 +29,36 @@ SQL_TIMEOUT_SECONDS = float(os.getenv("RUPE_SQL_TIMEOUT", "10"))
 SQL_MAX_ROWS = 200
 SQL_MAX_ROWS_HARD = 2000
 SQL_MAX_CELL_CHARS = 2000
-SQL_MAX_VALUE_BYTES = 5_000_000
+SQL_MAX_VALUE_BYTES = 200_000          # the longest text of the database has 32,000
+SQL_MAX_RESULT_CHARS = 1_000_000       # of one result, counted while it is read
+SQL_MAX_LENGTH = 20_000
+SQL_MAX_WORDS = 12                     # of a name to look for
+NORM_MAX_CHARS = 20_000
+SUBLIST_MAX = 200
+TEXT_MAX_CHARS = 1000                  # of any argument but sql
+PARAMS_MAX = 200
+HEAP_LIMIT_BYTES = 300_000_000         # of SQLite, for the whole process
 LIST_MAX = 100
 SCHEMA_CACHE_SECONDS = 60
-PRIVATE_TABLES = frozenset({"documentos_personales"})
-INTERNAL_TABLES = PRIVATE_TABLES | {"raw_files", "raw_items", "pipeline_runs"}
-FTS_TABLES = ("publicaciones_fts_", "compras_fts_")
+# What a query may read: only what is listed here. A new table of the schema must be put in one of the lists (there is a test).
+INTERNAL_TABLES = frozenset({"documentos_personales", "raw_files", "raw_items", "pipeline_runs", "archivos"})
+PUBLIC_TABLES = frozenset("""
+    publicaciones proveedores proveedor_nombres adjudicaciones items_llamado participantes relaciones adjuntos rupe_registro rupe_archivos
+    ocds_archivos ocds_llamados ocds_items_llamado ocds_resultados ocds_adjudicaciones ocds_compradores compras
+""".split())
+PUBLIC_VIEWS = frozenset("""
+    v_lineas v_adjudicaciones v_proveedor_anual v_comprador_anual v_comprador_proveedor v_cobertura_rupe v_cobertura_fuentes v_publicaciones_estado
+""".split())
+PUBLIC_FTS = ("compras_fts", "publicaciones_fts")
+PUBLIC_MARK = "copia_publica"          # only in the copy made by `rupe publish`
+_TABLE_FUNCTIONS = frozenset({"json_each", "json_tree"})
+_HIDDEN = INTERNAL_TABLES | {PUBLIC_MARK, "dbstat", "bytecode", "tables_used", "fts5vocab", "fts3tokenize"}
+_INDEX_TABLE = re.compile(rf"(?:{'|'.join(PUBLIC_FTS)})_(?:data|idx|content|docsize|config)\b", re.I)
+_READABLE = PUBLIC_TABLES | PUBLIC_VIEWS | frozenset(PUBLIC_FTS) | _TABLE_FUNCTIONS
+
+
+def is_index_table(name: str) -> bool:
+    return name in PUBLIC_FTS or _INDEX_TABLE.fullmatch(name) is not None
 
 
 class ToolError(Exception):
@@ -54,6 +81,21 @@ def _db_path(db_path=None) -> Path:
     return Path(db_path) if db_path else Path(settings.DB_PATH)
 
 
+def _norm_capped(value):
+    """A call of a Python function cannot be interrupted, so its input is bounded."""
+    return norm(value[:NORM_MAX_CHARS] if isinstance(value, (str, bytes)) else value)
+
+
+def is_public_copy(db_path=None) -> bool:
+    """Is this the copy of `rupe publish`, which holds no personal documents?"""
+    conn = connect_ro(db_path)
+    try:
+        names = {r[0] for r in conn.execute("select name from sqlite_master where type = 'table'")}
+    finally:
+        conn.close()
+    return PUBLIC_MARK in names and not names & INTERNAL_TABLES
+
+
 def connect_ro(db_path=None) -> sqlite3.Connection:
     path = _db_path(db_path)
     if not path.exists():
@@ -62,30 +104,38 @@ def connect_ro(db_path=None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("pragma busy_timeout = 15000")
     for name in ("rupe_norm", "reso_norm"):      # the sister project's name works too
-        conn.create_function(name, 1, norm, deterministic=True)
+        conn.create_function(name, 1, _norm_capped, deterministic=True)
     if not conn.execute("select 1 from sqlite_master where name = 'compras'").fetchone():
         conn.close()
         raise ToolError("not_ready", "the database was made by an earlier version and has no unified tables", "run `rupe suppliers` once")
     return conn
 
 
-_READ_PRAGMAS = frozenset("table_info table_xinfo table_list index_list index_info foreign_key_list compile_options "
-                          "function_list".split())
+_TABLE_PRAGMAS = frozenset({"table_info", "table_xinfo"})
 _READ_PRAGMAS_NO_ARG = frozenset({"page_count", "page_size", "data_version"})     # FTS5 reads data_version
-_DENIED_FUNCTIONS = frozenset({"load_extension", "fts3_tokenizer", "readfile", "writefile", "edit"})
+_DENIED_FUNCTIONS = frozenset({"load_extension", "fts3_tokenizer", "readfile", "writefile", "edit",
+                               "sqlite_compileoption_get", "sqlite_compileoption_used"})
 
 
-def _authorizer(action, arg1, arg2, dbname, source):
-    """Allow reading and nothing else, and never the personal documents."""
+def _authorizer(hidden, action, arg1, arg2, dbname, source):
+    """Allow reading the public tables and nothing else."""
     if action == sqlite3.SQLITE_READ:
-        return sqlite3.SQLITE_DENY if (arg1 or "").lower() in PRIVATE_TABLES else sqlite3.SQLITE_OK
+        name = (arg1 or "").lower()
+        # FTS5 reads its own tables through this same connection; sql_query refuses a statement that names them
+        if name in _READABLE or is_index_table(name):
+            return sqlite3.SQLITE_OK
+        # A WITH name arrives like this, without database or column. So does count(*) of a table: `hidden` has every real one.
+        # Reading a column of a real table always brings its database, and is refused below.
+        if dbname is None and not arg2 and name not in hidden and not name.startswith(("sqlite_", "pragma_")):
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
     if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_FUNCTION:
         return sqlite3.SQLITE_DENY if (arg2 or "").lower() in _DENIED_FUNCTIONS else sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_PRAGMA:
         name = (arg1 or "").lower()
-        if name in _READ_PRAGMAS or (name in _READ_PRAGMAS_NO_ARG and arg2 is None):
+        if (name in _TABLE_PRAGMAS and (arg2 or "").lower() in _READABLE) or (name in _READ_PRAGMAS_NO_ARG and arg2 is None):
             return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY
 
@@ -96,8 +146,16 @@ def _guarded(db_path, timeout_s: float) -> sqlite3.Connection:
     conn.execute("pragma query_only = on")
     conn.execute("pragma trusted_schema = off")
     conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, SQL_MAX_VALUE_BYTES)
-    conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-    conn.set_authorizer(_authorizer)
+    for limit, value in ((sqlite3.SQLITE_LIMIT_ATTACHED, 0), (sqlite3.SQLITE_LIMIT_COLUMN, 60), (sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100),
+                         (sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, 20), (sqlite3.SQLITE_LIMIT_SQL_LENGTH, SQL_MAX_LENGTH),
+                         (sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 1000), (sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 200),
+                         (sqlite3.SQLITE_LIMIT_WORKER_THREADS, 0)):
+        conn.setlimit(limit, value)
+    conn.execute("pragma cache_size = -16384")
+    conn.execute(f"pragma hard_heap_limit = {HEAP_LIMIT_BYTES}")
+    hidden = _HIDDEN | {n for (n,) in conn.execute("select lower(name) from sqlite_master where type in ('table', 'view')")} \
+        | {n for (n,) in conn.execute("select lower(name) from pragma_module_list")}
+    conn.set_authorizer(partial(_authorizer, hidden))
     deadline = time.monotonic() + timeout_s
     conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 2000)
     return conn
@@ -126,8 +184,8 @@ def _column_hint(db_path, sql: str, column: str) -> str:
     parts = []
     conn = connect_ro(db_path)
     try:
-        for (name,) in conn.execute("select name from sqlite_master where type in ('table','view') order by type desc, name").fetchall():
-            if name.lower() in words and name not in PRIVATE_TABLES:
+        for name in [*sorted(PUBLIC_VIEWS), *sorted(PUBLIC_TABLES)]:
+            if name in words:
                 columns = [r[1] for r in conn.execute(f'pragma table_info("{name}")')]
                 close = difflib.get_close_matches(bare, columns, n=3, cutoff=0.6)
                 parts.append(f"{name} has: {', '.join(columns)}" + (f" (closest: {', '.join(close)})" if close and bare not in columns else ""))
@@ -158,6 +216,10 @@ def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError
 def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s: float | None = None, db_path=None) -> dict:
     if not sql.strip():
         raise ToolError("invalid_arguments", "sql must be a non-empty string", _SQL_HINT)
+    if len(sql) > SQL_MAX_LENGTH:
+        raise ToolError("invalid_arguments", f"the statement is longer than {SQL_MAX_LENGTH} characters")
+    if _INDEX_TABLE.search(sql):
+        raise ToolError("not_allowed", "the internal tables of the full-text indexes cannot be read", _FTS_HINT)
     max_rows = max(1, min(int(max_rows), SQL_MAX_ROWS_HARD))
     timeout_s = SQL_TIMEOUT_SECONDS if timeout_s is None else float(timeout_s)
     conn = _guarded(db_path, timeout_s)
@@ -167,13 +229,24 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             cur = conn.execute(sql, params if params is not None else [])
             if cur.description is None:
                 raise ToolError("not_allowed", "the statement returns no rows; only queries are allowed", _SQL_HINT)
-            fetched = cur.fetchmany(max_rows + 1)
+            # one row at a time: what does not fit in the result never stays in memory
+            rows, cut, more, size = [], False, False, 0
+            for row in cur:
+                if len(rows) == max_rows:
+                    more = True
+                    break
+                cells = [_cell(v) for v in row]
+                size += sum(len(v) if isinstance(v, str) else 8 for v, _ in cells)
+                if size > SQL_MAX_RESULT_CHARS:
+                    raise ToolError("result_too_large", f"the result is over {SQL_MAX_RESULT_CHARS} characters",
+                                    "ask for fewer rows or columns, or aggregate with count / sum / group by")
+                cut = cut or any(c for _, c in cells)
+                rows.append([v for v, _ in cells])
         except (sqlite3.Error, sqlite3.Warning, ValueError, OverflowError) as exc:
             raise _sql_error(exc, timeout_s, sql, db_path) from None
-        cells = [[_cell(v) for v in row] for row in fetched[:max_rows]]
         result = {
-            "columns": [d[0] for d in cur.description], "rows": [[v for v, _ in row] for row in cells], "row_count": len(cells),
-            "truncated": len(fetched) > max_rows, "cells_truncated": any(cut for row in cells for _, cut in row),
+            "columns": [d[0] for d in cur.description], "rows": rows, "row_count": len(rows),
+            "truncated": more, "cells_truncated": cut,
             "query_ms": round((time.perf_counter() - started) * 1000, 1),
         }
         if result["truncated"]:
@@ -200,7 +273,7 @@ def _limit(value, maximum: int = LIST_MAX) -> int:
 
 def _rows(conn, sql: str, params=()) -> list[dict]:
     try:
-        return [dict(r) for r in conn.execute(sql, params)]
+        return [{k: _cell(r[k])[0] for k in r.keys()} for r in conn.execute(sql, params)]
     except sqlite3.OperationalError as exc:
         if "interrupted" in str(exc):
             raise ToolError("timeout", f"query stopped after {SQL_TIMEOUT_SECONDS:g} s", "narrow the dates") from None
@@ -209,7 +282,9 @@ def _rows(conn, sql: str, params=()) -> list[dict]:
 
 def _words(conn, column: str, text: str) -> tuple[str, list]:
     """Every word of `text` somewhere in the normalized column."""
-    words = norm(text).split()
+    words = list(dict.fromkeys(norm(text[:NORM_MAX_CHARS]).split()))
+    if len(words) > SQL_MAX_WORDS:
+        raise ToolError("invalid_arguments", f"too many words ({len(words)}): give at most {SQL_MAX_WORDS}")
     return " and ".join(f"instr({column}, ?) > 0" for _ in words) or "1=1", words
 
 
@@ -325,11 +400,17 @@ _NOTES = [
 
 def describe_schema(top_n: int = 20, *, db_path=None) -> dict:
     top_n = _limit(top_n)
-    key = (str(_db_path(db_path)), top_n)
-    cached = _schema_cache.get(key)
-    if cached and time.monotonic() - cached[0] < SCHEMA_CACHE_SECONDS:
-        return cached[1]
-    conn = connect_ro(db_path)
+    key = str(_db_path(db_path))
+    with _schema_lock:                 # one caller does the counting, the others wait for it
+        cached = _schema_cache.get(key)
+        if not cached or time.monotonic() - cached[0] >= SCHEMA_CACHE_SECONDS:
+            cached = _schema_cache[key] = (time.monotonic(), _describe(db_path))
+    full = cached[1]
+    return full | {name: full[name][:top_n] for name in ("tipo_procedimiento", "buyers_top")}
+
+
+def _describe(db_path) -> dict:
+    conn = _guarded(db_path, SQL_TIMEOUT_SECONDS)
     try:
         def columns(name):
             return ", ".join(r[1] for r in conn.execute(f'pragma table_info("{name}")'))
@@ -337,29 +418,29 @@ def describe_schema(top_n: int = 20, *, db_path=None) -> dict:
         def grouped(sql, params=()):
             return [{"value": r[0], "count": r[1]} for r in conn.execute(sql, params)]
 
-        names = [r[0] for r in conn.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name")]
         tables = {n: {"columns": columns(n), "rows": conn.execute(f'select count(*) from "{n}"').fetchone()[0]}
-                  for n in names if n not in INTERNAL_TABLES and not n.startswith(FTS_TABLES)}
-        result = {
+                  for n in sorted([*PUBLIC_TABLES, *PUBLIC_FTS])}
+        return {
             "database": "Compras Estatales / RUPE (Uruguayan state procurement)", "coverage": _coverage(conn),
             "publications_by_year": _rows(conn, "select anio, clase, fuente, publicaciones from v_cobertura_fuentes order by 1, 2, 3"),
             "tables": tables,
-            "views": {n: columns(n) for (n,) in conn.execute("select name from sqlite_master where type='view' order by name").fetchall()},
+            "views": {n: columns(n) for n in sorted(PUBLIC_VIEWS)},
             "estado": grouped("select estado, count(*) from compras group by 1 order by 2 desc"),
-            "tipo_procedimiento": grouped("select tipo_procedimiento, count(*) from compras group by 1 order by 2 desc limit ?", (top_n,)),
+            "tipo_procedimiento": grouped("select tipo_procedimiento, count(*) from compras group by 1 order by 2 desc limit ?", (LIST_MAX,)),
             "moneda": grouped("select moneda, count(*) from v_lineas group by 1 order by 2 desc"),
-            "buyers_top": grouped("select inciso_norm, count(*) from compras group by 1 order by 2 desc limit ?", (top_n,)),
+            "buyers_top": grouped("select inciso_norm, count(*) from compras group by 1 order by 2 desc limit ?", (LIST_MAX,)),
             "rupe_register": next(iter(_rows(conn, "select archivo, mes, filas, source_url, descargado from rupe_archivos order by id desc limit 1")), None),
             "yearly_files": _rows(conn, "select archivo, anio, generado, source_url, descargado from ocds_archivos where tipo = 'zip' order by anio"),
             "notes": _NOTES,
         }
+    except sqlite3.OperationalError as exc:
+        raise _sql_error(exc, SQL_TIMEOUT_SECONDS, "", db_path) from None
     finally:
         conn.close()
-    _schema_cache[key] = (time.monotonic(), result)
-    return result
 
 
 _schema_cache: dict = {}
+_schema_lock = threading.Lock()
 
 
 def find_supplier(text: str, limit: int = 20, *, db_path=None) -> dict:
@@ -420,29 +501,20 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
                             "use words of the agency or unit name, e.g. 'intendencia de montevideo'; buyers_top in rupe_describe_schema lists the largest")
         dates, dparams = _dates(date_from, date_to, "fecha")
         full, params2 = " and ".join([cond, "es_venta = 0", *dates]), [*params, *dparams]
-        ranking = _rows(conn, f"select proveedor_id, proveedor, rut, posible_persona_fisica, moneda, count(distinct publicacion_id) publicaciones, "
-                              f"{_TOTALS} from v_adjudicaciones where {full} group by proveedor_id, moneda", params2)
         # one ranking per currency; individuals are one line
-        top, people = [], {}
-        shared = {r["moneda"]: r["n"] for r in _rows(conn, "select moneda, count(distinct publicacion_id) n from v_adjudicaciones "       # one may have several individuals
-                                   f"where {full} and posible_persona_fisica = 1 group by 1", params2)}
-        for row in ranking:
-            if row.pop("posible_persona_fisica"):
-                group = people.setdefault(row["moneda"], {"proveedor": "(personas físicas)", "moneda": row["moneda"], "proveedores": 0,
-                                                          "publicaciones": shared.get(row["moneda"], 0), "total_sin_impuestos": 0.0, "lineas_dudosas": 0})
-                group["proveedores"] += 1
-                group["lineas_dudosas"] += row["lineas_dudosas"]
-                group["total_sin_impuestos"] = round(group["total_sin_impuestos"] + (row["total_sin_impuestos"] or 0), 2)
-            else:
-                top.append(row)
-        top.sort(key=lambda r: (r["moneda"] or "", -(r["total_sin_impuestos"] or 0)))
-        kept: dict = {}
-        top = [r for r in top if kept.setdefault(r["moneda"], []).append(1) or len(kept[r["moneda"]]) <= _limit(limit)]
+        top = _rows(conn, f"select * from (select *, row_number() over (partition by moneda order by total_sin_impuestos desc) as puesto from ("
+                          f"select proveedor_id, proveedor, rut, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS} from v_adjudicaciones "
+                          f"where {full} and posible_persona_fisica = 0 group by proveedor_id, moneda)) where puesto <= ? order by moneda, puesto",
+                    [*params2, _limit(limit)])
+        for row in top:
+            del row["puesto"]
+        people = _rows(conn, f"select '(personas físicas)' proveedor, moneda, count(distinct proveedor_id) proveedores, count(distinct publicacion_id) "
+                             f"publicaciones, {_TOTALS} from v_adjudicaciones where {full} and posible_persona_fisica = 1 group by moneda", params2)
         return {
             "buyer_matches": matched,
             "totals": _rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, count(distinct proveedor_id) proveedores, "
                                   f"{_TOTALS} from v_adjudicaciones where {full} group by 1,2 order by 1 desc,2", params2),
-            "top_suppliers_by_currency": top, "natural_persons": list(people.values()),
+            "top_suppliers_by_currency": top, "natural_persons": people,
             "largest_awards": _rows(conn, f"select publicacion_id, fuente, fecha, tipo_procedimiento, numero, unidad_ejecutora, objeto, {_ARTICLES} articulos, moneda, "
                                           f"{_TOTALS}, cuadra, original_id, source_url from v_adjudicaciones where {full} "
                                           "group by publicacion_id, moneda order by total_sin_impuestos desc limit 10", params2),
@@ -504,15 +576,15 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
                                         "where publicacion_id = ? order by orden limit ?", (pid, n))
             pub["participants"] = _rows(conn, "select v.nombre, v.rut, v.tipo_doc from participantes t join proveedores v on v.id = t.proveedor_id "
                                               "where t.publicacion_id = ? order by v.nombre limit 100", (pid,))
-            pub["extensions"] = _rows(conn, "select id as publicacion_id, fecha, n_items, source_url from compras where original_id = ? order by fecha", (pid,))
+            pub["extensions"] = _rows(conn, "select id as publicacion_id, fecha, n_items, source_url from compras where original_id = ? order by fecha limit ?", (pid, SUBLIST_MAX))
         else:
             table, columns = ("items_llamado", "item_nro, descripcion, caracteristicas, cantidad, unidad") if pub["fuente"] == "pagina" else (
                 "ocds_items_llamado", "item_nro, descripcion, cantidad, unidad")
             pub["items"] = _rows(conn, f"select {columns} from {table} where publicacion_id = ? order by orden limit ?", (pid, n))
         pub["items_truncated"] = pub["n_items"] > n or bool(pub["lineas_faltantes"])
-        pub["related"] = _rows(conn, "select tipo, etiqueta, relacionada_id, fecha, monto, moneda from relaciones where publicacion_id = ?", (pid,))
+        pub["related"] = _rows(conn, "select tipo, etiqueta, relacionada_id, fecha, monto, moneda from relaciones where publicacion_id = ? limit ?", (pid, SUBLIST_MAX))
         pub["attachments"] = _rows(conn, "select tipo, nombre, tamano, 'https://www.comprasestatales.gub.uy' || url as url from adjuntos "
-                                         "where publicacion_id = ?", (pid,))
+                                         "where publicacion_id = ? limit ?", (pid, SUBLIST_MAX))
         if not pub["attachments"] or pub["fuente_lineas"] == "archivo":
             known = {a["url"] for a in pub["attachments"]}
             pub["attachments"] += [a for a in _rows(conn, "select 'resolucion' as tipo, documento_url as url from ocds_resultados "
@@ -607,10 +679,17 @@ def _check_arguments(tool: Tool, arguments: dict) -> dict:
         kinds = spec["type"] if isinstance(spec["type"], list) else [spec["type"]]
         if kinds == ["string"] and isinstance(value, int) and not isinstance(value, bool):
             value = str(value)
-        elif kinds == ["integer"] and isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        elif kinds == ["integer"] and isinstance(value, str) and re.fullmatch(r"\s*-?[0-9]{1,18}\s*", value):
             value = int(value)
         if isinstance(value, bool) or not isinstance(value, tuple(_JSON_TYPES[k] for k in kinds)):
             raise ToolError("invalid_arguments", f"{name} must be of type {' or '.join(kinds)}")
+        most = SQL_MAX_LENGTH if name == "sql" else TEXT_MAX_CHARS
+        if isinstance(value, str) and len(value) > most:
+            raise ToolError("invalid_arguments", f"{name} is longer than {most} characters")
+        if isinstance(value, (list, dict)) and (len(value) > PARAMS_MAX or len(json.dumps(value, default=str)) > SQL_MAX_LENGTH):
+            raise ToolError("invalid_arguments", f"{name} is too large: at most {PARAMS_MAX} values and {SQL_MAX_LENGTH} characters")
+        if isinstance(value, int) and abs(value) >= 2**63:
+            raise ToolError("invalid_arguments", f"{name} is out of range")
         if "enum" in spec and value not in spec["enum"]:
             raise ToolError("invalid_arguments", f"{name} must be one of {spec['enum']}")
         clean[name] = value

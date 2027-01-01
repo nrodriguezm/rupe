@@ -4,6 +4,8 @@ from pathlib import Path
 
 DATA_DIR = Path(os.getenv("RUPE_DATA_DIR", "data"))
 DB_PATH = Path(os.getenv("RUPE_DB_PATH", str(DATA_DIR / "rupe.db")))
+# The copy without personal documents that the HTTP server serves (`rupe publish`).
+PUBLIC_DB_PATH = Path(os.getenv("RUPE_PUBLIC_DB_PATH", str(DATA_DIR / "public" / "rupe.db")))
 # Where the collector writes: detail/, items/ and ampliaciones/.
 COLLECT_DIR = Path(os.getenv("RUPE_COLLECT_DIR", str(DATA_DIR / "raw")))
 # Directories with detail/, items/, attachments/ and attachment_text/, separated by ':'. Only ever read.
