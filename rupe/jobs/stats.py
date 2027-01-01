@@ -1,9 +1,8 @@
 """`rupe stats`: what the database holds and how well it was parsed."""
 from __future__ import annotations
 
-import argparse
-
-from rupe.jobs.sql import _cmd_sql
+from rupe.jobs.sql import _table
+from rupe.tools import core
 
 REPORTS = {
     "Publications by year and source (pagina = the site, archivo = ARCE's yearly files)": "select * from v_cobertura_fuentes",
@@ -28,11 +27,14 @@ REPORTS = {
 
 
 def _cmd(_args) -> int:
-    code = 0
-    for title, sql in REPORTS.items():
-        print(f"\n{title}")
-        code |= _cmd_sql(argparse.Namespace(sql=sql, param=None, max_rows=200, width=60, json=False, quiet=True))
-    return code
+    conn = core.connect_ro()          # not through the query tool: one report reads internal tables
+    try:
+        for title, sql in REPORTS.items():
+            cur = conn.execute(sql)
+            print(f"\n{title}\n{_table([d[0] for d in cur.description], [list(r) for r in cur], 60)}")
+    finally:
+        conn.close()
+    return 0
 
 
 def register(subparsers) -> None:

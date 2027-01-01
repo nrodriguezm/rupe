@@ -46,15 +46,23 @@ services:
     user: "${RUPE_UID:-1000}:${RUPE_GID:-1000}"
     command: ["rupe", "mcp", "--http", "0.0.0.0:8765"]
     environment:
+      RUPE_DB_PATH: /data/public/rupe.db
       RUPE_MCP_TOKEN: "${RUPE_MCP_TOKEN:?set RUPE_MCP_TOKEN in deploy/spider1/.env}"
       RUPE_MCP_ALLOWED_HOSTS: "rupe-mcp,${RUPE_MCP_ALLOWED_HOSTS:-}"
       RUPE_MCP_MAX_RESULT_CHARS: "${RUPE_MCP_MAX_RESULT_CHARS:-60000}"
     volumes:
-      # Writable: SQLite WAL readers need the -shm file. The tools open the database with mode=ro.
-      - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}:/data
+      # Only the copy made by `rupe publish`: the full database, with the personal documents, is not in this container.
+      - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}/public:/data/public:ro
     ports:
       - "127.0.0.1:${RUPE_MCP_PORT:-8792}:8765"
     cpus: 2
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 128
+    read_only: true
+    tmpfs: ["/tmp:size=512m"]  # sorting of large queries
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     init: true
     restart: unless-stopped
     logging:

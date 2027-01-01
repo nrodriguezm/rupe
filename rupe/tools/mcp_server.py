@@ -9,13 +9,15 @@ import hmac
 import json
 import os
 import sys
+from dataclasses import dataclass
 
 import anyio
 import mcp.types as types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from rupe.tools import core
+from rupe import settings
+from rupe.tools import core, privacy
 
 SERVER_NAME = "rupe"
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -37,45 +39,68 @@ async def _list_tools(ctx, params) -> types.ListToolsResult:
     )
 
 
-# Set by run(): over HTTP the caller is another machine, so C.I. numbers are masked in every
-# result and a result has a total size cap. stdio keeps the raw registry unless RUPE_MASK_CI=1.
-OPTIONS = {"mask_ci": os.getenv("RUPE_MASK_CI", "") == "1",
-           "max_chars": int(os.getenv("RUPE_MCP_MAX_RESULT_CHARS", "0") or 0)}
+@dataclass(frozen=True)
+class Options:
+    """What applies to every result of one server."""
+    mask_ci: bool = True
+    max_chars: int = 0                 # 0 = no cap
+    public_only: bool = False          # answer only from the copy made by `rupe publish`
+
+
 HTTP_MAX_RESULT_CHARS = 200_000
+MIN_TOKEN = 24
+MAX_CONCURRENT_TOOLS = 3
+MAX_CONNECTIONS = 32
 
 
-def render_result(name: str, arguments: dict) -> tuple[str, bool]:
+def _env_max_chars() -> int:
+    return int(os.getenv("RUPE_MCP_MAX_RESULT_CHARS", "0") or 0)
+
+
+def stdio_options() -> Options:
+    """The caller is this machine: the raw registry unless RUPE_MASK_CI=1."""
+    return Options(mask_ci=os.getenv("RUPE_MASK_CI", "") == "1", max_chars=_env_max_chars())
+
+
+def http_options() -> Options:
+    """The caller is another machine. No variable turns the masking, the cap or the public copy off."""
+    return Options(mask_ci=True, max_chars=_env_max_chars() or HTTP_MAX_RESULT_CHARS, public_only=True)
+
+
+def render_result(name: str, arguments: dict, options: Options) -> tuple[str, bool]:
     """Run a tool and return (JSON text, is_error), with masking and the size cap applied."""
-    result = core.call_tool(name, arguments)
-    if OPTIONS["mask_ci"]:
-        from rupe.tools import privacy
-
-        result = privacy.mask_result(result, privacy.known_ci_digits())
+    try:
+        if options.public_only and not core.is_public_copy():
+            raise core.ToolError("not_published", "this server only answers from the copy without personal documents",
+                                 "run `rupe publish` and point RUPE_DB_PATH at its file")
+        known = privacy.known_ci_digits() if options.mask_ci else frozenset()      # before the query: no list, no answer
+        result = core.call_tool(name, arguments)
+        if options.mask_ci:
+            result = privacy.mask_result(result, known)
+    except core.ToolError as exc:
+        result = exc.to_dict()
     text = json.dumps(result, ensure_ascii=False, default=str)
-    limit = OPTIONS["max_chars"]
+    limit = options.max_chars
     if limit and len(text) > limit:
         result = {"error": {
             "type": "result_too_large", "truncated": True,
             "message": f"the result is {len(text)} characters, over the limit of {limit}",
-            "hint": "ask for fewer rows or columns (max_rows, limit, max_chars), aggregate with "
-                    "count/group by, or page with limit/offset",
+            "hint": "ask for fewer rows or columns (max_rows, limit, max_items), or aggregate with count / group by",
         }}
         text = json.dumps(result, ensure_ascii=False)
     return text, "error" in result
 
 
-async def _call_tool(ctx, params) -> types.CallToolResult:
-    # core.call_tool validates the arguments and never raises; it runs in a worker thread
-    # so a slow query does not block the protocol loop.
-    text, is_error = await anyio.to_thread.run_sync(render_result, params.name, params.arguments or {})
-    return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=is_error)
+def build_server(options: Options) -> Server:
+    slots = anyio.CapacityLimiter(MAX_CONCURRENT_TOOLS)
 
+    async def call_tool(ctx, params) -> types.CallToolResult:
+        # core.call_tool validates the arguments and never raises; it runs in a worker thread
+        # so a slow query does not block the protocol loop.
+        text, is_error = await anyio.to_thread.run_sync(render_result, params.name, params.arguments or {}, options, limiter=slots)
+        return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=is_error)
 
-def build_server() -> Server:
-    return Server(
-        SERVER_NAME, version="0.1.0", instructions=INSTRUCTIONS,
-        on_list_tools=_list_tools, on_call_tool=_call_tool,
-    )
+    return Server(SERVER_NAME, version="0.1.0", instructions=INSTRUCTIONS, on_list_tools=_list_tools, on_call_tool=call_tool)
 
 
 async def _serve(server: Server) -> None:
@@ -96,12 +121,16 @@ class BearerAuth:
     """ASGI wrapper: every HTTP request must carry `Authorization: Bearer <token>`."""
 
     def __init__(self, app, token: str):
-        self.app, self.expected = app, f"Bearer {token}".encode()
+        self.app, self.expected = app, token.encode()
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "websocket":       # nothing here speaks it
+            await send({"type": "websocket.close", "code": 1008})
+            return
         if scope["type"] == "http":
-            given = dict(scope.get("headers") or []).get(b"authorization", b"")
-            if not hmac.compare_digest(given, self.expected):
+            given = [v for k, v in scope.get("headers") or [] if k.lower() == b"authorization"]
+            scheme, _, value = given[0].partition(b" ") if len(given) == 1 else (b"", b"", b"")
+            if not hmac.compare_digest(value.strip(), self.expected) or scheme.lower() != b"bearer":
                 body = b'{"error": {"type": "unauthorized", "message": "missing or wrong bearer token"}}'
                 await send({"type": "http.response.start", "status": 401, "headers": [
                     (b"content-type", b"application/json"), (b"www-authenticate", b"Bearer"),
@@ -111,23 +140,27 @@ class BearerAuth:
         await self.app(scope, receive, send)
 
 
-def http_app(server: Server, host: str, allowed_hosts: list[str] | None = None, token: str | None = None):
-    """Starlette app serving the registry over streamable HTTP on /mcp. With `token`, every
-    request needs `Authorization: Bearer <token>`; without one, bind loopback only.
+def http_app(host: str, allowed_hosts: list[str] | None = None, token: str | None = None):
+    """Starlette app serving the registry over streamable HTTP on /mcp, always with `http_options`. With `token`, every
+    request needs `Authorization: Bearer <token>`; without a long one, loopback only.
     Requests whose Host header is not the bind address, loopback or an explicitly allowed
     name are rejected (DNS-rebinding protection)."""
     from mcp.server.transport_security import TransportSecuritySettings
 
-    names = ["127.0.0.1", "localhost", "[::1]", f"[{host}]" if ":" in host else host, *(allowed_hosts or [])]
+    token = (token or "").strip()
+    if token and len(token) < MIN_TOKEN or not token and host not in LOOPBACK:
+        raise ValueError(f"refusing to bind {host} without authentication: set RUPE_MCP_TOKEN ({MIN_TOKEN} characters or more) or bind loopback")
+    names = ["127.0.0.1", "localhost", "::1", host, *(allowed_hosts or [])]
+    names = [f"[{n}]" if ":" in n and not n.startswith("[") and n.count(":") > 1 else n for n in names]
     names = list(dict.fromkeys(n for n in names if n and n not in ("0.0.0.0", "[::]")))
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=[f"{n}:*" for n in names] + names,
-        allowed_origins=[f"http://{n}:*" for n in names] + [f"http://{n}" for n in names],
+        allowed_origins=[f"{scheme}://{n}{port}" for scheme in ("http", "https") for n in names for port in (":*", "")],
     )
     # Stateless + JSON responses: every request stands alone, so a restart of this server
     # or of the client never leaves a dead session behind.
-    app = server.streamable_http_app(
+    app = build_server(http_options()).streamable_http_app(
         streamable_http_path="/mcp", host=host, stateless_http=True, json_response=True,
         transport_security=security,
     )
@@ -140,17 +173,17 @@ def run(http: str | None = None, allowed_hosts: list[str] | None = None) -> int:
 
         host, port = parse_bind(http)
         token = os.getenv("RUPE_MCP_TOKEN", "").strip()
-        if host not in LOOPBACK and len(token) < 24:
-            print(f"rupe mcp: refusing to bind {host} without authentication: set RUPE_MCP_TOKEN "
-                  "(24 characters or more) or bind loopback", file=sys.stderr)
+        try:
+            app = http_app(host, allowed_hosts, token or None)
+            if not core.is_public_copy():
+                raise ValueError(f"{settings.DB_PATH} holds personal documents: run `rupe publish` and point RUPE_DB_PATH at its file")
+        except (ValueError, core.ToolError) as exc:
+            print(f"rupe mcp: {exc}", file=sys.stderr)
             return 2
-        OPTIONS["mask_ci"] = os.getenv("RUPE_MASK_CI", "1") != "0"
-        OPTIONS["max_chars"] = OPTIONS["max_chars"] or HTTP_MAX_RESULT_CHARS
         print(f"rupe mcp: serving {len(core.TOOLS)} tools on http://{host}:{port}/mcp (streamable HTTP, "
-              f"{'bearer token' if token else 'no auth, loopback'}, C.I. masking "
-              f"{'on' if OPTIONS['mask_ci'] else 'OFF'}, result cap {OPTIONS['max_chars']} chars)", file=sys.stderr)
-        uvicorn.run(http_app(build_server(), host, allowed_hosts, token or None), host=host, port=port, log_level="warning")
+              f"{'bearer token' if token else 'no auth, loopback'}, C.I. masking on, result cap {http_options().max_chars} chars)", file=sys.stderr)
+        uvicorn.run(app, host=host, port=port, log_level="warning", limit_concurrency=MAX_CONNECTIONS)
         return 0
     print(f"rupe mcp: serving {len(core.TOOLS)} tools on stdio", file=sys.stderr)
-    anyio.run(_serve, build_server())
+    anyio.run(_serve, build_server(stdio_options()))
     return 0

@@ -112,9 +112,19 @@ rupe tool rupe_buyer_awards '{"buyer": "hospital maciel", "date_from": "2026-01-
 
 ## Safety and privacy
 
-- The file is opened `mode=ro`, with `query_only`, no `ATTACH`, and an authorizer that allows reads only.
-- C.I. and other personal document numbers are stored in `documentos_personales`, which the authorizer refuses to read.
-  Tools see the type of document and an opaque reference (`P-12`).
-- Over HTTP, C.I. numbers printed inside free text are masked too, and a result over the size cap is replaced by an error.
-- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings.
+Three barriers for the document numbers of persons:
+
+1. **The HTTP server only answers from the copy made by `rupe publish`.** That copy has no `documentos_personales`, `raw_files`, `raw_items` or `pipeline_runs`, and C.I.
+   numbers are taken out of its texts and of its full-text index.
+2. **A query can read the tables listed in `PUBLIC_TABLES`, `PUBLIC_VIEWS` and `PUBLIC_FTS`** (`rupe/tools/core.py`) and nothing else. A new table must be added to one
+   of the lists, or a test and `rupe publish` fail. The only PRAGMAs are `table_info` and `table_xinfo`.
+3. **Results are masked again** before they leave. If the list of numbers cannot be read, the answer is an error.
+
+Also:
+
+- The file is opened `mode=ro`, with `query_only` and no `ATTACH`.
+- Tools see the type of a personal document and an opaque reference (`P-12`).
+- Limits: 10 s and 20,000 characters per query, 100 columns, 1 MB per value, 2 million characters per result (200,000 over HTTP), three tools at a time.
+- From the shell (`rupe sql`, `rupe tool`) and over stdio the full database is used: barrier 2 applies, and 3 only with `RUPE_MASK_CI=1`.
+- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers are not.
 - Contact names, e-mails and phones on the pages and in the files are not extracted; the register's fiscal address is not loaded.

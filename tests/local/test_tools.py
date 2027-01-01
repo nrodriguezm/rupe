@@ -77,7 +77,7 @@ def test_buyer_awards_groups_individuals(database):
     result = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "date_from": "2026-01-01"})
     assert [t["proveedor"] for t in result["top_suppliers_by_currency"]] == ["FERRETERIA INVENTADA S A"]
     assert result["natural_persons"] == [{"proveedor": "(personas físicas)", "moneda": "UYU", "proveedores": 1, "publicaciones": 1, "total_sin_impuestos": 1000.0,
-                                          "lineas_dudosas": 0}]
+                                          "total_con_impuestos": 610.0, "lineas_dudosas": 0}]
     assert call_tool("rupe_buyer_awards", {"buyer": "atlantida"})["error"]["type"] == "not_found"
 
 
@@ -107,12 +107,11 @@ def test_masking():
         assert privacy.mask_text(text, known) == text
 
 
-def test_http_results_are_masked_and_capped(database, monkeypatch):
-    monkeypatch.setitem(mcp_server.OPTIONS, "mask_ci", True)
-    text, is_error = mcp_server.render_result("rupe_search_publications", {"query": "contacto"})
+def test_http_results_are_masked_and_capped(database):
+    options = mcp_server.Options(mask_ci=True)
+    text, is_error = mcp_server.render_result("rupe_search_publications", {"query": "contacto"}, options)
     assert not is_error and "1.234.567" not in text and privacy.MASK in text
-    monkeypatch.setitem(mcp_server.OPTIONS, "max_chars", 100)
-    text, is_error = mcp_server.render_result("rupe_describe_schema", {})
+    text, is_error = mcp_server.render_result("rupe_describe_schema", {}, mcp_server.Options(max_chars=100))
     assert is_error and json.loads(text)["error"]["type"] == "result_too_large"
 
 
