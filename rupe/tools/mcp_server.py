@@ -51,6 +51,7 @@ HTTP_MAX_RESULT_CHARS = 200_000
 MIN_TOKEN = 24
 MAX_CONCURRENT_TOOLS = 3
 MAX_CONNECTIONS = 32
+MAX_BODY_BYTES = 128_000
 
 
 def _env_max_chars() -> int:
@@ -75,12 +76,13 @@ def render_result(name: str, arguments: dict, options: Options) -> tuple[str, bo
                                  "run `rupe publish` and point RUPE_DB_PATH at its file")
         known = privacy.known_ci_digits() if options.mask_ci else frozenset()      # before the query: no list, no answer
         result = core.call_tool(name, arguments)
-        if options.mask_ci:
+        text, limit = json.dumps(result, ensure_ascii=False, default=str), options.max_chars
+        if options.mask_ci and not (limit and len(text) > limit):       # what is too long is not sent, so it is not masked either
             result = privacy.mask_result(result, known)
+            text = json.dumps(result, ensure_ascii=False, default=str)
     except core.ToolError as exc:
         result = exc.to_dict()
-    text = json.dumps(result, ensure_ascii=False, default=str)
-    limit = options.max_chars
+        text, limit = json.dumps(result, ensure_ascii=False), options.max_chars
     if limit and len(text) > limit:
         result = {"error": {
             "type": "result_too_large", "truncated": True,
@@ -117,6 +119,42 @@ def parse_bind(value: str) -> tuple[str, int]:
     return host, int(port)
 
 
+async def _refuse(send, status: int, kind: str, message: str, *headers) -> None:
+    body = json.dumps({"error": {"type": kind, "message": message}}).encode()
+    await send({"type": "http.response.start", "status": status, "headers": [
+        (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), *headers]})
+    await send({"type": "http.response.body", "body": body})
+
+
+class BodyLimit:
+    """ASGI wrapper: reads the request before anything parses it, and stops at MAX_BODY_BYTES."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        body, more = b"", True
+        while more:
+            message = await receive()
+            if message["type"] != "http.request":          # the client went away
+                return None
+            body, more = body + message.get("body", b""), message.get("more_body", False)
+            if len(body) > MAX_BODY_BYTES:
+                return await _refuse(send, 413, "request_too_large", f"the request is over {MAX_BODY_BYTES} bytes")
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if sent:
+                return await receive()
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        return await self.app(scope, replay, send)
+
+
 class BearerAuth:
     """ASGI wrapper: every HTTP request must carry `Authorization: Bearer <token>`."""
 
@@ -131,12 +169,7 @@ class BearerAuth:
             given = [v for k, v in scope.get("headers") or [] if k.lower() == b"authorization"]
             scheme, _, value = given[0].partition(b" ") if len(given) == 1 else (b"", b"", b"")
             if not hmac.compare_digest(value.strip(), self.expected) or scheme.lower() != b"bearer":
-                body = b'{"error": {"type": "unauthorized", "message": "missing or wrong bearer token"}}'
-                await send({"type": "http.response.start", "status": 401, "headers": [
-                    (b"content-type", b"application/json"), (b"www-authenticate", b"Bearer"),
-                    (b"content-length", str(len(body)).encode())]})
-                await send({"type": "http.response.body", "body": body})
-                return
+                return await _refuse(send, 401, "unauthorized", "missing or wrong bearer token", (b"www-authenticate", b"Bearer"))
         await self.app(scope, receive, send)
 
 
@@ -164,6 +197,7 @@ def http_app(host: str, allowed_hosts: list[str] | None = None, token: str | Non
         streamable_http_path="/mcp", host=host, stateless_http=True, json_response=True,
         transport_security=security,
     )
+    app = BodyLimit(app)
     return BearerAuth(app, token) if token else app
 
 

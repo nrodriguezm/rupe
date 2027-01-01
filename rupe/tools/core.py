@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import datetime as dt
 import difflib
+import json
 import os
 import re
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
@@ -27,18 +29,21 @@ SQL_TIMEOUT_SECONDS = float(os.getenv("RUPE_SQL_TIMEOUT", "10"))
 SQL_MAX_ROWS = 200
 SQL_MAX_ROWS_HARD = 2000
 SQL_MAX_CELL_CHARS = 2000
-SQL_MAX_VALUE_BYTES = 1_000_000
-SQL_MAX_RESULT_CHARS = 2_000_000       # of one result, counted while it is read
+SQL_MAX_VALUE_BYTES = 200_000          # the longest text of the database has 32,000
+SQL_MAX_RESULT_CHARS = 1_000_000       # of one result, counted while it is read
 SQL_MAX_LENGTH = 20_000
 SQL_MAX_WORDS = 12                     # of a name to look for
 NORM_MAX_CHARS = 20_000
 SUBLIST_MAX = 200
+TEXT_MAX_CHARS = 1000                  # of any argument but sql
+PARAMS_MAX = 200
+HEAP_LIMIT_BYTES = 300_000_000         # of SQLite, for the whole process
 LIST_MAX = 100
 SCHEMA_CACHE_SECONDS = 60
 # What a query may read: only what is listed here. A new table of the schema must be put in one of the lists (there is a test).
-INTERNAL_TABLES = frozenset({"documentos_personales", "raw_files", "raw_items", "pipeline_runs"})
+INTERNAL_TABLES = frozenset({"documentos_personales", "raw_files", "raw_items", "pipeline_runs", "archivos"})
 PUBLIC_TABLES = frozenset("""
-    publicaciones proveedores proveedor_nombres adjudicaciones items_llamado participantes relaciones adjuntos archivos rupe_registro rupe_archivos
+    publicaciones proveedores proveedor_nombres adjudicaciones items_llamado participantes relaciones adjuntos rupe_registro rupe_archivos
     ocds_archivos ocds_llamados ocds_items_llamado ocds_resultados ocds_adjudicaciones ocds_compradores compras
 """.split())
 PUBLIC_VIEWS = frozenset("""
@@ -47,7 +52,7 @@ PUBLIC_VIEWS = frozenset("""
 PUBLIC_FTS = ("compras_fts", "publicaciones_fts")
 PUBLIC_MARK = "copia_publica"          # only in the copy made by `rupe publish`
 _TABLE_FUNCTIONS = frozenset({"json_each", "json_tree"})
-_HIDDEN = INTERNAL_TABLES | {PUBLIC_MARK, "dbstat", "bytecode", "tables_used", "fts5vocab"}
+_HIDDEN = INTERNAL_TABLES | {PUBLIC_MARK, "dbstat", "bytecode", "tables_used", "fts5vocab", "fts3tokenize"}
 _INDEX_TABLE = re.compile(rf"(?:{'|'.join(PUBLIC_FTS)})_(?:data|idx|content|docsize|config)\b", re.I)
 _READABLE = PUBLIC_TABLES | PUBLIC_VIEWS | frozenset(PUBLIC_FTS) | _TABLE_FUNCTIONS
 
@@ -112,16 +117,16 @@ _DENIED_FUNCTIONS = frozenset({"load_extension", "fts3_tokenizer", "readfile", "
                                "sqlite_compileoption_get", "sqlite_compileoption_used"})
 
 
-def _authorizer(action, arg1, arg2, dbname, source):
+def _authorizer(hidden, action, arg1, arg2, dbname, source):
     """Allow reading the public tables and nothing else."""
     if action == sqlite3.SQLITE_READ:
         name = (arg1 or "").lower()
         # FTS5 reads its own tables through this same connection; sql_query refuses a statement that names them
         if name in _READABLE or is_index_table(name):
             return sqlite3.SQLITE_OK
-        # A WITH name arrives like this, without database or column. So does count(*) of a table: the hidden ones are named here.
+        # A WITH name arrives like this, without database or column. So does count(*) of a table: `hidden` has every real one.
         # Reading a column of a real table always brings its database, and is refused below.
-        if dbname is None and not arg2 and name not in _HIDDEN and not name.startswith(("sqlite_", "pragma_")):
+        if dbname is None and not arg2 and name not in hidden and not name.startswith(("sqlite_", "pragma_")):
             return sqlite3.SQLITE_OK
         return sqlite3.SQLITE_DENY
     if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
@@ -141,13 +146,16 @@ def _guarded(db_path, timeout_s: float) -> sqlite3.Connection:
     conn.execute("pragma query_only = on")
     conn.execute("pragma trusted_schema = off")
     conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, SQL_MAX_VALUE_BYTES)
-    for limit, value in ((sqlite3.SQLITE_LIMIT_ATTACHED, 0), (sqlite3.SQLITE_LIMIT_COLUMN, 100), (sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100),
+    for limit, value in ((sqlite3.SQLITE_LIMIT_ATTACHED, 0), (sqlite3.SQLITE_LIMIT_COLUMN, 60), (sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 100),
                          (sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, 20), (sqlite3.SQLITE_LIMIT_SQL_LENGTH, SQL_MAX_LENGTH),
                          (sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, 1000), (sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 200),
                          (sqlite3.SQLITE_LIMIT_WORKER_THREADS, 0)):
         conn.setlimit(limit, value)
-    conn.execute("pragma cache_size = -65536")
-    conn.set_authorizer(_authorizer)
+    conn.execute("pragma cache_size = -16384")
+    conn.execute(f"pragma hard_heap_limit = {HEAP_LIMIT_BYTES}")
+    hidden = _HIDDEN | {n for (n,) in conn.execute("select lower(name) from sqlite_master where type in ('table', 'view')")} \
+        | {n for (n,) in conn.execute("select lower(name) from pragma_module_list")}
+    conn.set_authorizer(partial(_authorizer, hidden))
     deadline = time.monotonic() + timeout_s
     conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 2000)
     return conn
@@ -675,6 +683,11 @@ def _check_arguments(tool: Tool, arguments: dict) -> dict:
             value = int(value)
         if isinstance(value, bool) or not isinstance(value, tuple(_JSON_TYPES[k] for k in kinds)):
             raise ToolError("invalid_arguments", f"{name} must be of type {' or '.join(kinds)}")
+        most = SQL_MAX_LENGTH if name == "sql" else TEXT_MAX_CHARS
+        if isinstance(value, str) and len(value) > most:
+            raise ToolError("invalid_arguments", f"{name} is longer than {most} characters")
+        if isinstance(value, (list, dict)) and (len(value) > PARAMS_MAX or len(json.dumps(value, default=str)) > SQL_MAX_LENGTH):
+            raise ToolError("invalid_arguments", f"{name} is too large: at most {PARAMS_MAX} values and {SQL_MAX_LENGTH} characters")
         if isinstance(value, int) and abs(value) >= 2**63:
             raise ToolError("invalid_arguments", f"{name} is out of range")
         if "enum" in spec and value not in spec["enum"]:

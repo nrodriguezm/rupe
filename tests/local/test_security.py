@@ -65,6 +65,15 @@ def test_only_public_tables_are_readable(database, table, shape):
     assert refused(sql(shape.format(table)))
 
 
+def test_writing_and_unknown_tables_are_refused(database):
+    database.execute("create table sin_clasificar (x)")
+    database.commit()
+    for statement in ("select count(*) from sin_clasificar", "select rowid from raw_files", "select 1 from copia_publica", "select count(*) from fts5vocab",
+                      "insert into compras (id) values ('x')", "create temp table t (x)", "attach ':memory:' as x", "savepoint x", "delete from compras",
+                      "select load_extension('x')"):
+        assert "error" in sql(statement), statement
+
+
 @pytest.mark.parametrize("pragma", ["compile_options", "function_list", "table_list", "database_list", "table_info(documentos_personales)", "table_info(sqlite_master)",
                                     "table_xinfo(raw_files)", "table_info(compras_fts_content)", "index_list(raw_files)", "query_only = off", "writable_schema = on"])
 def test_pragmas(database, pragma):
@@ -110,6 +119,25 @@ def test_the_index_of_the_copy_has_no_number(copy):
     assert sql("select count(*) from publicaciones_fts where publicaciones_fts match 'titular'")["rows"] != [[0]]
 
 
+def test_the_copy_is_made_out_of_sight_and_keeps_every_supplier(database, tmp_path, monkeypatch):
+    database.executemany("insert into documentos_personales (tipo_doc, numero) values (?, ?)", [("GENERICO", "77777777"), ("CI", "66666666")])
+    database.executemany("insert into proveedores (tipo_doc, doc, nombre) values ('EMPRESA_EXTRANJERA', ?, 'FAKE INC')", [("77777777",), ("6-66.66-666",)])
+    database.execute("insert into adjuntos (publicacion_id, tipo, url, nombre) values ('900001', 'pliego', '/x/cv_77777777.pdf', 'cv 77777777')")
+    database.commit()
+    target, seen, redact = tmp_path / "public" / "rupe.db", [], publish._redact
+
+    def look(conn, known):
+        seen.append([p.name for p in target.parent.iterdir()])
+        return redact(conn, known)
+
+    monkeypatch.setattr(publish, "_redact", look)
+    publish.publish(settings.DB_PATH, target)
+    assert seen == [[]] and not (settings.DB_PATH.parent / ".publish").exists() and b"77777777" not in target.read_bytes()
+    assert b"6-66.66-666" not in target.read_bytes()
+    before = database.execute("select count(*) from proveedores").fetchone()[0]
+    assert sqlite3.connect(target).execute("select count(*) from proveedores").fetchone()[0] == before
+
+
 def test_tools_work_on_the_copy(copy):
     for name, arguments in (("rupe_describe_schema", {}), ("rupe_find_supplier", {"text": "ferreteria"}), ("rupe_supplier_awards", {"rut": "219999990016"}),
                             ("rupe_buyer_awards", {"buyer": "intendencia de prueba"}), ("rupe_search_publications", {"query": "ferretería"}),
@@ -133,10 +161,27 @@ def test_publish_command_and_failures(database, tmp_path, monkeypatch):
 # ---------------------------------------------------------------- masking
 
 @pytest.mark.parametrize("text", ["c.i. 1234567-8", "ci 12345678", "cédula de identidad nro 1234567-8", "Cédula De Identidad 1234567-8", "C.I. Número 1234567-8",
-                                  "CÉDULA DE IDENTIDAD Nº 1.234.567-8", "987.654-3", "doc. 98.765-4", "C.I.: 123456-7", "x c.i.1.234.567-8", "ci.1234567-8", "C.I1234567-8", "doc.1.234.567-8"])
+                                  "CÉDULA DE IDENTIDAD Nº 1.234.567-8", "987.654-3", "doc. 98.765-4", "C.I.: 123456-7", "x c.i.1.234.567-8", "ci.1234567-8", "C.I1234567-8", "doc.1.234.567-8",
+                                  "1.234.567–8", "1.234.567/8", "CI-12345678", "C.I. - 12345678", "Sr.CI 12345678", "Céd. 12345678", "C.I. = 1234567"])
 def test_masking_gaps(text):
     masked = privacy.mask_text(text)
     assert privacy.MASK in masked and not re.search(r"\d{3}", masked)
+
+
+def test_masking_time_does_not_explode():
+    started = time.perf_counter()
+    for text in ("0 CI" + " " * 100_000 + "X", "0 cédula" + " " * 100_000 + "X", "1." * 50_000, "1 " * 50_000, "CI n" * 30_000 + "1", "C. I" * 30_000 + "1"):
+        privacy.mask_text(text, frozenset({CI}))
+    assert time.perf_counter() - started < 2
+
+
+def test_masking_of_names_and_addresses():
+    known = frozenset({CI, "1234567"})
+    assert privacy.mask_name("PEREZ INEXISTENTE 1234567", known) == f"PEREZ INEXISTENTE {privacy.MASK}"
+    assert privacy.mask_text("9.999.999", known) == privacy.MASK                                   # without its check digit
+    for name in ("cv_99999999.pdf", "cv-9.999.999-9.pdf", "9_999_999_9.pdf"):
+        assert privacy.mask_address(f"/Resoluciones/{name}", known).count(privacy.MASK) == 1
+    assert privacy.mask_address("/Resoluciones/acta_1234567.pdf", known) == "/Resoluciones/acta_1234567.pdf"
 
 
 def test_a_dashed_number_needs_the_right_check_digit():
@@ -170,21 +215,23 @@ def test_big_results_stop_early(database):
     import tracemalloc
 
     tracemalloc.start()
-    one = "select " + ", ".join(["printf('%.*c', 400000, 'x')"] * 20)
+    one = "select " + ", ".join(["printf('%.*c', 90000, 'é')"] * 50)
     result = sql(f"with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000) {one} from n", max_rows=2000)
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert result["error"]["type"] == "result_too_large" and peak < 60_000_000
 
 
-@pytest.mark.parametrize("statement", ["select zeroblob(5000000)", "select " + ",".join(["1"] * 101),
+@pytest.mark.parametrize("statement", ["select zeroblob(300000)", "select " + ",".join(["1"] * 61),
                                        "select " + "+".join(["1"] * 300), " union all ".join(["select 1"] * 30), "select 1 /*" + "x" * 30000 + "*/"])
 def test_statement_limits(database, statement):
     assert "error" in sql(statement)
 
 
 def test_other_tools_are_bounded(database, monkeypatch):
-    assert call_tool("rupe_find_supplier", {"text": " ".join(f"w{n}" for n in range(500))})["error"]["type"] == "invalid_arguments"
+    for name, arguments in (("rupe_find_supplier", {"text": " ".join(f"w{n}" for n in range(100))}), ("rupe_find_supplier", {"text": "x" * 1001}),
+                            ("rupe_sql_query", {"sql": "select 1", "params": [1] * 201}), ("rupe_sql_query", {"sql": "select ?", "params": ["x" * 30000]})):
+        assert call_tool(name, arguments)["error"]["type"] == "invalid_arguments"
     assert len(core._norm_capped("á" * 10**6)) == core.NORM_MAX_CHARS
     with database:
         database.executemany("insert into relaciones (publicacion_id, tipo) values ('900001', ?)", [("ajuste",)] * 500)
@@ -259,7 +306,9 @@ def request(app, *headers, body=None, host=b"localhost"):
         scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http", "path": "/mcp", "raw_path": b"/mcp",
                  "query_string": b"", "root_path": "", "client": ("127.0.0.1", 1), "server": ("localhost", 80),
                  "headers": [(b"host", host), (b"content-type", b"application/json"), (b"accept", b"application/json, text/event-stream"), *headers]}
-        inner = app.app if isinstance(app, mcp_server.BearerAuth) else app
+        inner = app
+        while not hasattr(inner, "router"):
+            inner = inner.app
         async with inner.router.lifespan_context(inner):
             await app(scope, receive, send)
 
@@ -279,6 +328,19 @@ def test_http_app_enforces_the_token():
         assert request(mcp_server.http_app("0.0.0.0", token=token), (b"authorization", scheme + token.encode()))[0] == 200
     assert request(mcp_server.http_app("0.0.0.0", token=token), good, host=b"evil.example")[0] == 421
     assert request(mcp_server.http_app("0.0.0.0", ["mcp.example.org", "fd00::1"], token), good, (b"origin", b"https://mcp.example.org"), host=b"[fd00::1]:9")[0] == 200
+
+
+def test_http_refuses_large_bodies_and_websockets():
+    app, token = mcp_server.http_app("0.0.0.0", token="t" * 32), (b"authorization", b"Bearer " + b"t" * 32)
+    assert request(app, token, body={"x": "y" * mcp_server.MAX_BODY_BYTES})[0] == 413
+    assert request(mcp_server.http_app("0.0.0.0", token="t" * 32), token, (b"origin", b"https://evil.example"))[0] == 403
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    anyio.run(app, {"type": "websocket", "headers": [token]}, None, send)
+    assert sent == [{"type": "websocket.close", "code": 1008}]
 
 
 def test_http_only_serves_the_copy(database, tmp_path, monkeypatch):

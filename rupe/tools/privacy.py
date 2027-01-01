@@ -11,16 +11,18 @@ import re
 import sqlite3
 import threading
 import time
+from functools import lru_cache
 
 from rupe.transforms.documentos import ci_valida
 
 MASK = "•••"
 _CI_LABELED = re.compile(
-    r"(?<![\w.])\[?(?:C\.[ ]?I\.?|CI|C[eé]dula\]?(?:\s+\[?de\]?\s+\[?identidad)?)\]?(?![^\W\d])"
-    r"[\s:.]*(?:(?:n[uú]mero|n(?:ro|[º°o])?\.?\s?[º°]?)\s*)?:?\s*\[?\d[\d.\s]{3,10}\d\]?(?:\s?-\s?\d)?(?!\d)", re.I)
-_CI_DOTTED_DV = re.compile(r"(?<!\d)(?<!\d[.,])(?:\d\.\d{3}\.\d{3}|\d{2,3}\.\d{3})\s?-\s?\d(?!\d)")
-_NUMBER = re.compile(r"(?<![\d.,/])\d(?:[.\s]?\d){5,7}(?:\s?[-/]\s?\d)?(?![\d/]|[.,]\d)")
-_CI_DASHED = re.compile(r"(?<![\d/])(?<!\d[.,])\d{6,7}\s?-\s?\d(?![\d/-])")       # no label and no dots: only with the right check digit
+    r"(?<!\w)\[?(?:C\.[ ]?I\.?|CI|C[eé]d\.|C[eé]dula\]?(?:\s{1,3}\[?de\]?\s{1,3}\[?identidad)?)\]?(?![^\W\d])"
+    r"[\s:.=/–-]{0,5}(?:(?:n[uú]mero|n(?:ro|[º°o])?\.?\s?[º°]?)[\s:.]{0,4})?\[?\d[\d.\s]{3,10}\d\]?(?:\s?[-–/]\s?\d)?(?!\d)", re.I)
+_CI_DOTTED_DV = re.compile(r"(?<!\d)(?<!\d[.,])(?:\d\.\d{3}\.\d{3}|\d{2,3}\.\d{3})\s?[-–/]\s?\d(?!\d)")
+_NUMBER = re.compile(r"(?<![\d.,/])\d(?:[.\s]?\d){5,7}(?:\s?[-–/]\s?\d)?(?![\d/]|[.,]\d)")
+_CI_DASHED = re.compile(r"(?<![\d/])(?<!\d[.,])\d{6,7}\s?[-–]\s?\d(?![\d/-])")
+_IN_ADDRESS = re.compile(r"(?<!\d)\d(?:[._\s-]?\d){5,7}(?!\d)")       # no label and no dots: only with the right check digit
 _TTL_SECONDS = 600
 _lock = threading.Lock()
 _known: dict = {"at": 0.0, "path": None, "digits": frozenset()}
@@ -41,8 +43,8 @@ def known_ci_digits(db_path=None) -> frozenset:
             names = {r[0] for r in conn.execute("select name from sqlite_master where type = 'table'")}
             if core.PUBLIC_MARK in names and not names & core.INTERNAL_TABLES:
                 digits = frozenset()
-            else:        # OTRO: numbers that fail the check digit, and those the source called a RUT
-                digits = frozenset(d for (n,) in conn.execute("select numero from documentos_personales where tipo_doc in ('CI', 'OTRO')")
+            else:        # every type: the source files C.I. numbers under the others too
+                digits = frozenset(d for (n,) in conn.execute("select numero from documentos_personales ")
                                    if 6 <= len(d := re.sub(r"\D", "", n)) <= 8)
         finally:
             conn.close()
@@ -53,6 +55,26 @@ def known_ci_digits(db_path=None) -> frozenset:
     return digits
 
 
+@lru_cache(maxsize=2)
+def _bodies(known: frozenset) -> frozenset:
+    """The numbers without their check digit, which anyone can work out."""
+    return frozenset(d[:-1] for d in known if len(d) == 8)
+
+
+def mask_name(text: str, known: frozenset = frozenset()) -> str:
+    return _NUMBER.sub(lambda m: MASK if re.sub(r"\D", "", m[0]) in known else m[0], mask_text(text, known))
+
+
+def mask_address(text: str, known: frozenset = frozenset()) -> str:
+    """The name of the file at the end of an address. Ids of 7 digits stay unless written as a C.I."""
+    def one(m):
+        d = re.sub(r"\D", "", m[0])
+        return MASK if d in known and (len(d) == 8 or not m[0].isdigit()) else m[0]
+
+    head, slash, name = text.rpartition("/")
+    return head + slash + _IN_ADDRESS.sub(one, name)
+
+
 def mask_text(text: str, known: frozenset = frozenset()) -> str:
     if not any(ch.isdigit() for ch in text):
         return text
@@ -60,7 +82,12 @@ def mask_text(text: str, known: frozenset = frozenset()) -> str:
     text = _CI_DASHED.sub(lambda m: MASK if ci_valida(re.sub(r"\D", "", m[0])) else m[0], text)
     if known:
         # a bare number of 6 or 7 digits is as likely a publication id: those need to be written as a C.I.
-        text = _NUMBER.sub(lambda m: MASK if (d := re.sub(r"\D", "", m[0])) in known and (len(d) == 8 or not m[0].isdigit()) else m[0], text)
+        def one(m):
+            d = re.sub(r"\D", "", m[0])
+            written = not m[0].isdigit()          # with dots, spaces or a dash
+            return MASK if d in known and (len(d) == 8 or written) or written and d in _bodies(known) else m[0]
+
+        text = _NUMBER.sub(one, text)
     return text
 
 
