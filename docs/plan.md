@@ -2,7 +2,7 @@
 
 ## State (2027-01-01)
 
-- ARCE's yearly files of 2024 and 2025 are loaded and joined with the pages: 245,242 outcomes of those two years instead of 61,509. [bulk.md](bulk.md) has the comparison.
+- ARCE's yearly files of 2022 to 2025 are loaded and joined with the pages: 450,661 outcomes. The file of 2023 lacks 10 to 31 October. [bulk.md](bulk.md) has the comparison and the checks.
 - Raw detail pages of publications dated 2024-01-02 to 2026-04-13 are parsed into SQLite (79,841 publications).
 - The RUPE register of November 2026 is loaded (118,726 rows).
 - The query tools run on spider1, loopback only. No chatbot uses them yet.
@@ -13,10 +13,10 @@
 
 | Period | Base | What is still needed |
 |---|---|---|
-| Closed years with a file (2024, 2025) | the file | nothing. Do not crawl them again: the 9,752 calls without outcome have none in the files either |
+| Closed years with a file (2022 to 2025) | the file | nothing. Do not crawl them again: the 9,752 calls without outcome have none in the files either |
 | 2026 | pages, only purchases with a call, until 13 April | the 2026 file, due in January or February 2027. It brings every outcome of the year, and those of the calls captured here |
 | Current year | the collector | see below |
-| Before 2024 | nothing loaded | the same dataset has a file per year since 2002; each takes under a minute and about 230 MB |
+| Before 2022 | nothing loaded | the same dataset has a file per year since 2002; each takes under a minute and about 230 MB |
 
 **The collector does less than it seemed.** It lists publications with the same address as the old one (`/consultas/rss/tipo-pub/ALL/...`), and the old one only brought purchases with a call, a
 quarter of the outcomes. Before relying on it for the current year, look at whether the site has a list of the purchases without a call, or use ARCE's OCDS service
@@ -26,11 +26,12 @@ quarter of the outcomes. Before relying on it for the current year, look at whet
 
 ## Next
 
-1. The owner decides: wait for the 2026 file and load it (recommended), and whether the collector runs for 2027 in the meantime.
-2. Load both tool sets in the chatbot.
-3. Each January and February look for the file of the year before: `rupe bulk --zip FILE --source-url URL --downloaded DATE`.
-4. The register is monthly: download the new CSV from its dataset page and run `rupe suppliers --csv FILE --source-url URL --downloaded DATE`, then `rupe export-ruts`.
-5. Look at the first further page of lines and at the first extension page that are fetched: their layouts are assumed (below).
+1. Ask ARCE for the outcomes of 10 to 31 October 2023, and whether `i410825` of OSE was loaded twice. Look at the resolutions of `i409906` and `i412640` of UTE.
+2. The owner decides: wait for the 2026 file and load it (recommended), and whether the collector runs for 2027 in the meantime.
+3. Load both tool sets in the chatbot.
+4. Each January and February look for the file of the year before: `rupe bulk --zip FILE --source-url URL --downloaded DATE`.
+5. The register is monthly: download the new CSV from its dataset page and run `rupe suppliers --csv FILE --source-url URL --downloaded DATE`, then `rupe export-ruts`.
+6. Look at the first further page of lines and at the first extension page that are fetched: their layouts are assumed (below).
 
 ## What the sites say about automated access (read on 2027-01-01)
 

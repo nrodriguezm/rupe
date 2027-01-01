@@ -6,7 +6,7 @@ from rupe.tools import core
 
 REPORTS = {
     "Publications by year and source (pagina = the site, archivo = ARCE's yearly files)": "select * from v_cobertura_fuentes",
-    "Yearly files": "select archivo, generado, descargado, releases, bytes from ocds_archivos where tipo = 'zip' order by 1",
+    "Yearly files": "select archivo, generado, descargado, releases, bytes, huecos from ocds_archivos where tipo = 'zip' order by 1",
     "Awards by year": "select anio, fuente, count(*) lineas, count(distinct publicacion_id) publicaciones, count(distinct rut) ruts "
                       "from v_adjudicaciones group by 1, 2 order by 1, 2",
     "Awarded by year and currency, without taxes": "select anio, moneda, count(*) lineas, round(sum(monto_sin_impuestos),2) total, sum(monto_dudoso) dudosas, "

@@ -19,9 +19,18 @@ Two repositories and two databases, one set of conventions, so one chatbot can l
 2. When there is no RUT there (the resolution prints only a name), `rupe_find_supplier` with the distinctive words gives
    candidates. Show them; do not assume that equal names are one company.
 
-On 2026-12-31, before the yearly files were loaded, of the 1,396 RUTs in the resolutions database, 273 are suppliers here, 144 of them suppliers of the
-Intendencia. The periods overlap only from October 2025
-(first resolution loaded) to mid-April 2026 (last publication).
+Measured on 2027-01-01, with 2022 to 2025 loaded here and 48,592 resolutions there (2023-11-01 to 2026-12-30). Distinct RUTs of `actores`:
+
+| | in `actores` | with an award here | of them, by the Intendencia | in the register |
+|---|---|---|---|---|
+| all | 3,518 | 1,025 | 621 (537 since 2024) | 1,926 |
+| `empresa` | 2,900 | 892 | 547 | |
+| `organizacion` | 295 | 100 | 64 | |
+| `organismo_publico` | 36 | 23 | 7 | |
+| `persona_fisica` | 290 | 12 | 4 | |
+| without the RUTs taken from the register by name (`rut_fuente = 'registro'`) | 3,121 | 786 | 452 | |
+
+Before the yearly files, 273 RUTs had an award here and 144 by the Intendencia. Types add to more than the total when two actors share a RUT.
 
 ## What the RUPE register can give to the other project (measured on 2027-01-01)
 
@@ -68,7 +77,7 @@ Who stays is decided by the name (`es_organizacion` in `rupe/transforms/document
 - a word of organisations (`COOPERATIVA`, `ASOCIACION`, `CLUB`, `FUNDACION`, `INTENDENCIA`, `VIVIENDA`, `EDIFICIO`, ...).
 
 Words that are also surnames or given names here do not count alone: `CAMARA`, `IGLESIA`, `CAJA`, `BANCO`, `URUGUAY`, `MERCADO`, `BAUTISTA`. Of the 107,458 right RUTs of November 2026,
-38,386 stay and 69,072 are left out. Samples of 50 of each were read: no person among the kept, no organisation among the dropped. The cost is a few hundred real organisations with
+38,447 stay and 69,011 are left out. Samples of 50 of each were read: no person among the kept, no organisation among the dropped. The cost is a few hundred real organisations with
 nothing in the name to tell (`AGAPE`, `MANOS DEL URUGUAY`); look for those with the query tools. The rule is by name, so a stray person is possible.
 
 - `nombre`: the register's name, as printed there. `estado`: `ACTIVO`, `EN INGRESO`, `BAJA DGI`, `BAJA VOLUNTARIA`.
@@ -99,7 +108,11 @@ The 327 matches above were measured with an earlier version of these steps.
 ## Matching a purchase
 
 The resolutions name tenders by the same number (entity `tipo = 'licitacion'`, e.g. `A157160`), usually without the year.
-Compare the part before the slash with `numero` here, restricted to the Intendencia. 80 of the 271 tender numbers there are found
-here (2026-12-31).
+Compare the part before the slash, letter included, with `numero` here, restricted to the executive unit of the Intendencia.
+
+On 2027-01-01, **234 of the 517 tender numbers there are found here**, none of them in two purchases. 193 have their outcome here. The pages alone give 120 (80 of 271 on 2026-12-31). The
+letter matters: none of the 22 numbers without one matches. The rest are mostly old numbers (`LP 705/2018`, some 70), numbers from before 2022, and those after April 2026.
+
+Of the acts that name a beneficiary with RUT, 7 could be compared by hand and 4 have the supplier published here. The others are acts about a reiterated payment or an appeal, not the award.
 
 A resolution and a publication are two records of one purchase: do not add their amounts.

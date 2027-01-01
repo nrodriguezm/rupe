@@ -113,7 +113,7 @@ def documento_ocds(identificador: str) -> tuple[str, str]:
 
 # ---------------------------------------------------------------- is this supplier a natural person?
 
-_LEGAL = frozenset("SA SAS SRL LTDA LIMITADA CIA SC SCA SCS SAU INC LLC LTD CORP GMBH SL SPA BV NV AG PLC "
+_LEGAL = frozenset("SA SAIC SAS SRL LTDA LIMITADA CIA SC SCA SCS SAU INC LLC LTD CORP GMBH SL SPA BV NV AG PLC "
                    "ANONIMA SOCIEDAD SRLTDA".split())
 _ORG = frozenset("""
     COMPANIA ONG COOPERATIVA COOPERATIVAS ASOCIACION FUNDACION CLUB MINISTERIO BANCO INSTITUTO INSTITUCION COMISION
@@ -142,6 +142,7 @@ _MAS_ORG = frozenset("""
     AGRUPACION LIGA UNIDAD SECRETARIA OFICINA PROGRAMA EMBAJADA ESCUELA LICEO MUSEO BIBLIOTECA PARROQUIA OBISPADO DIOCESIS HOGAR
     COORDINADORA PLENARIO FOMENTO AGROPECUARIA AGRARIA JUBILADOS PENSIONISTAS FUNCIONARIOS TRABAJADORES VECINOS PVS CAIF
     DEPARTAMENTAL HOTELERA INDUSTRIA COMERCIO TURISMO EVANGELICA CATOLICA BIBLICA PENTECOSTAL NOTARIAL
+    JEFATURA COMANDO IAMPP ASOC NACIONES COLECTIVO
     JUBILACIONES SEGUROS PREVISION NACION HIPOTECARIO REPUBLICA EMPRESARIAL INMOBILIARIA INGENIERIA PRODUCCIONES ROTARY ACADEMIA CINEMATECA MUTUAL AEREA
 """.split())
 _SEGURAS = (_ORG | _MAS_ORG) - _AMBIGUAS
@@ -154,12 +155,16 @@ def es_organizacion(nombre: str) -> bool:
     return any(w in _FORMAS or w in _SEGURAS for w in key.split()) or bool(re.search(r"\bY CIA\b|^CRUZ ROJA\b", key))
 
 
+# The source does not say what these are: consortia and foreign companies have them too. The number stays hidden all the same.
+_INDEFINIDOS = frozenset({"GENERICO", "OTRO"})
+
+
 def posible_persona_fisica(tipo_doc: str, nombre: str) -> int:
     """1 unless something says this is not an individual (same negative rule as the sister project:
     over-flagging is the safe side). Sole proprietors trade under their own name with a RUT."""
-    if tipo_doc in PERSONALES:
+    if tipo_doc in PERSONALES and not (tipo_doc in _INDEFINIDOS and es_organizacion(nombre)):
         return 1
-    if tipo_doc != "RUT":
+    if tipo_doc != "RUT" or es_organizacion(nombre):
         return 0
     words = _tokens(nombre)
     if any(w in _LEGAL or w in _ORG for w in words) or any(ch.isdigit() for ch in nombre or ""):

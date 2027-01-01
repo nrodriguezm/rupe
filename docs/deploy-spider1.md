@@ -41,7 +41,7 @@ then change.
 
 ## A change that moves the code and the database together
 
-For a new version whose views or tables differ from the database in use. Done this way on 2027-01-01, when the yearly files of 2024 and 2025 were loaded.
+For a new version whose views or tables differ from the database in use. Done this way on 2027-01-01, when the yearly files were loaded.
 
 ```bash
 cd ~/rupe && $C stop rupe-mcp && git pull --ff-only && $C build rupe-job
@@ -51,6 +51,8 @@ d = os.path.expanduser("~/rupe-data/")
 sqlite3.connect(d + "rupe.db").backup(sqlite3.connect(d + f"backup/rupe-{datetime.date.today()}.db"))
 PY
 B=https://catalogodatos.gub.uy/dataset/5203d170-e9ec-44d3-b09c-c0ef02270cc9/resource
+$C run --rm rupe-job rupe bulk --zip /data/bulk/ocds-2022.zip --downloaded 2027-01-01 --source-url $B/703fc3f1-c251-4f43-a1d5-11380fa741f6/download/ocds-2022.zip
+$C run --rm rupe-job rupe bulk --zip /data/bulk/ocds-2023.zip --downloaded 2027-01-01 --source-url $B/e4de0c01-285a-4ba2-ba9c-bc5411cacd5e/download/ocds-2023.zip
 $C run --rm rupe-job rupe bulk --zip /data/bulk/ocds-2024.zip --downloaded 2027-01-01 --source-url $B/12508c0e-6857-406b-8aca-a63e66920e9f/download/ocds-2024.zip
 $C run --rm rupe-job rupe bulk --zip /data/bulk/ocds-2025.zip --downloaded 2027-01-01 --source-url $B/cb26fe02-3bc2-4d79-95f3-a9d8d502134a/download/ocds-2025.zip
 $C run --rm rupe-job rupe export-ruts
@@ -58,7 +60,8 @@ $C run --rm rupe-job rupe publish
 $C up -d rupe-mcp
 ```
 
-`rupe bulk` rebuilds the suppliers and the unified tables at the end: `rupe suppliers` is not needed after it.
+`rupe bulk` rebuilds the suppliers and the unified tables at the end: `rupe suppliers` is not needed after it. When only the rules changed
+(names, natural persons, `unify.py`), `rupe suppliers` alone is enough. In a script sent over ssh use `run -T ... </dev/null`: `docker compose run` reads the rest of the script.
 
 ## Changing the token
 
