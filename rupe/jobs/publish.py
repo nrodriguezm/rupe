@@ -1,7 +1,7 @@
 """`rupe publish`: the copy of the database that the HTTP server serves.
 
 It is made from a snapshot, without the internal tables (documentos_personales, raw_files, raw_items, pipeline_runs),
-with every C.I. number removed from the free text, and packed again, so that no deleted page is left in the file. A query
+with every C.I. number removed from the free text, without the RUT of any possible natural person, and packed again, so that no deleted page is left in the file. A query
 cannot get out of it what it does not hold. Run it after each load; the file is replaced in one step.
 """
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import sqlite3
 import time
 from pathlib import Path
@@ -33,10 +34,31 @@ def _quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _redact(conn, known: frozenset) -> int:
-    """Mask the C.I. numbers of every text column. Returns how many values changed."""
+_RUT_IN_TEXT = re.compile(r"(?<!\d)\d(?:[ .-]?\d){11}(?!\d)")
+
+
+def _hide_ruts(conn) -> tuple[frozenset, dict]:
+    """Take the RUT of every possible natural person out of the columns that hold one. Returns those RUTs, for the texts, and how many rows changed.
+    A RUT that the awards show to be an organisation's stays, and its row of the register gets that flag."""
+    conn.execute("update rupe_registro set posible_persona_fisica = 0 where rut in (select rut from proveedores where posible_persona_fisica = 0)")
+    hidden = frozenset(r for (r,) in conn.execute("select rut from proveedores where posible_persona_fisica = 1 and rut is not null "
+                                                  "union select rut from rupe_registro where posible_persona_fisica = 1 and rut is not null"))
+    conn.create_function("rupe_is_hidden", 1, lambda v: v in hidden, deterministic=True)
+    conn.create_function("rupe_random_id", 0, lambda: f"oculto-{secrets.token_hex(8)}")       # not in the order of the RUTs
+    rows = {
+        "proveedores": "update proveedores set rut = null, doc = 'oculto-' || id where rupe_is_hidden(rut)",
+        "rupe_registro": "update rupe_registro set rut = null, identificacion = rupe_random_id() where rupe_is_hidden(rut)",
+        **{t: f"update {t} set proveedor_rut = null where rupe_is_hidden(proveedor_rut)" for t in ("adjudicaciones", "ocds_adjudicaciones")}}
+    return hidden, {table: conn.execute(statement).rowcount for table, statement in rows.items()}
+
+
+def _redact(conn, known: frozenset, hidden: frozenset = frozenset()) -> int:
+    """Mask the C.I. numbers, and the hidden RUTs, of every text column. Returns how many values changed."""
+    def ruts(text):
+        return _RUT_IN_TEXT.sub(lambda m: privacy.MASK if re.sub(r"\D", "", m[0]) in hidden else m[0], text)
+
     for name, mask in (("rupe_mask", privacy.mask_text), ("rupe_mask_name", privacy.mask_name), ("rupe_mask_address", privacy.mask_address)):
-        conn.create_function(name, 1, lambda v, mask=mask: mask(v, known) if isinstance(v, str) else v, deterministic=True)
+        conn.create_function(name, 1, lambda v, mask=mask: mask(ruts(v), known) if isinstance(v, str) else v, deterministic=True)
     conn.create_function("rupe_is_known", 1, lambda v: re.sub(r"\D", "", v or "") in known, deterministic=True)
     # An id of a supplier that is also the number of a person: hidden, and the row stays (the ids must remain different)
     changed = conn.execute("update proveedores set doc = 'oculto-' || id where tipo_doc <> 'RUT' and rupe_is_known(doc)").rowcount
@@ -84,7 +106,8 @@ def publish(source: Path, target: Path) -> dict:
         conn.execute("pragma temp_store = file")
         for table in core.INTERNAL_TABLES:
             conn.execute(f"drop table if exists {table}")
-        masked = _redact(conn, known)
+        hidden, hidden_rows = _hide_ruts(conn)
+        masked = _redact(conn, known, hidden)
         conn.execute("update publicaciones set raw_path = ''")        # a path of this machine
         for table in core.PUBLIC_FTS:
             _rebuild_index(conn, table)
@@ -105,7 +128,7 @@ def publish(source: Path, target: Path) -> dict:
         for leftover in staging.iterdir():
             leftover.unlink()
         staging.rmdir()
-    return {"file": str(target), "bytes": target.stat().st_size, "masked_values": masked}
+    return {"file": str(target), "bytes": target.stat().st_size, "masked_values": masked, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows}
 
 
 def _cmd(args) -> int:

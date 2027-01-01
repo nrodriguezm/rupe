@@ -30,8 +30,8 @@ $C run --rm rupe-job rupe stats
 $C up -d rupe-mcp                                # start, or restart after a build
 ```
 
-**The server answers only from the copy of `rupe publish`.** The copy has no table of personal documents, no table of raw files or runs, and no C.I. number in
-its texts. The container mounts only that directory, read-only, with 1 GB of memory and no writable disk. A new copy is used from the next query, without a restart.
+**The server answers only from the copy of `rupe publish`.** The copy has no table of personal documents, no table of raw files or runs, no C.I. number in
+its texts, and no RUT of a possible natural person. `rupe publish` prints how many it took out (`hidden_ruts`, `hidden_rut_rows`). The container mounts only that directory, read-only, with 1 GB of memory and no writable disk. A new copy is used from the next query, without a restart.
 Without a copy the server does not start.
 
 The job container has no network. The container listens on loopback only: nothing but the funnel makes it public, and `docker compose stop rupe-mcp` takes it off (the address

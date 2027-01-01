@@ -44,6 +44,41 @@ def test_sql_hints(database):
     assert error.value.type == "timeout"
 
 
+@pytest.mark.parametrize("statement, hint", [
+    ("select group_concat(distinct objeto, ' | ') from compras", "one argument with DISTINCT"),
+    ("select inciso, count(*) from compras group by 2", "Group by the plain columns"),
+    ("select inciso, sum(monto_total) as t from compras group by t", "Group by the plain columns")])
+def test_hints_for_aggregates(database, statement, hint):
+    assert hint in sql(statement)["error"]["hint"]
+
+
+def test_a_purchase_without_a_number_says_so(database):
+    database.execute("update compras set numero = null where id = '900001'")
+    database.commit()
+    found = {p["publicacion_id"]: p for p in call_tool("rupe_search_publications", {})["publications"]}
+    assert found["900001"]["numero"] is None and found["900001"]["numero_nota"].startswith("sin número") and "numero_nota" not in found["i900003"]
+    assert "does not mean" in call_tool("rupe_search_publications", {})["note"]
+    for rows in (call_tool("rupe_supplier_awards", {"rut": "219999990016"})["awards"], call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"})["largest_awards"],
+                 [call_tool("rupe_get_publication", {"publicacion_id": i}) for i in ("900001", "i900003")]):
+        assert {row["publicacion_id"]: "numero_nota" in row for row in rows} == {"900001": True, "i900003": False}
+    assert "sin número" in sql("select id, numero from compras")["note"] and "note" not in sql("select id, numero from compras where numero is not null")
+    both = sql("select numero from compras order by numero", max_rows=1)["note"]
+    assert "only the first 1 rows" in both and "sin número" in both
+
+
+def test_bidders_are_unknown_when_the_source_lists_the_winners(database):
+    unknown = call_tool("rupe_get_publication", {"publicacion_id": "i900003"})
+    assert unknown["oferentes_conocidos"] is False and "un solo oferente" in unknown["oferentes_nota"]
+    for known in ("900001", "900002"):
+        assert "oferentes_conocidos" not in call_tool("rupe_get_publication", {"publicacion_id": known})
+
+
+def test_a_gap_is_one_phrase():
+    assert core.gap_phrase(2023, [["2023-10-10", "2023-10-31"]]) == "2023: sin resultados del 10 al 31 de octubre"
+    assert core.gap_phrase(2022, [["2022-01-05", "2022-01-15"], ["2022-10-31", "2022-12-31"]]) == (
+        "2022: sin resultados del 5 al 15 de enero y del 31 de octubre al 31 de diciembre")
+
+
 def test_describe_schema_hides_private_tables(database):
     result = call_tool("rupe_describe_schema")
     assert "documentos_personales" not in json.dumps(result)

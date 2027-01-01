@@ -5,7 +5,7 @@ import pytest
 
 from rupe.jobs import suppliers
 from rupe.tools import buyers, call_tool, core
-from rupe.transforms.documentos import posible_persona_fisica, rut_valido
+from rupe.transforms.documentos import posible_persona_fisica
 from rupe.transforms.normalize import unir_iniciales
 
 ROWS = [*((name, name) for name in sorted({v for k, v in buyers.ALIASES.values() if k == "inciso_norm"})),
@@ -217,8 +217,8 @@ def test_registered_without_awards(database):
     assert several["type"] == "ambiguous" and [c["rut"] for c in several["candidates"]] == ["219999990057", "219999990024"]
     for arguments in ({"name": "irreal inexistente"}, {"name": "..."}, {"name": "  "}, {"rut": "219999990040"}):
         assert call_tool("rupe_supplier_awards", arguments)["error"]["type"] == "not_found", arguments
-    person = call_tool("rupe_supplier_awards", {"rut": "219999990032"})["supplier"]      # a RUT is public, and rupe_sql_query gives it too
-    assert person["posible_persona_fisica"] == 1 and person["rut_valido"] == rut_valido("219999990032") and result["supplier"]["rut_valido"] == 1
+    person = call_tool("rupe_supplier_awards", {"rut": "219999990032"})["supplier"]      # found in the whole database, and its RUT is not repeated
+    assert person["posible_persona_fisica"] == 1 and person["rut"] is None and person["rut_valido"] is None and result["supplier"]["rut_valido"] == 1
     assert "register has none" in call_tool("rupe_supplier_awards", {"rut": "219999990040"})["error"]["message"]
     assert call_tool("rupe_supplier_awards", {"proveedor_id": 999999})["error"]["type"] == "not_found"
 

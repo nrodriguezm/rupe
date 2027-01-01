@@ -438,11 +438,13 @@ select inciso_norm, inciso, proveedor_id, rut, proveedor, posible_persona_fisica
        sum(monto_dudoso) as lineas_dudosas
 from v_adjudicaciones where es_venta = 0 group by inciso_norm, proveedor_id, rut, anio, moneda;
 
--- How much of what was awarded goes to RUTs of the register. Sales, money paid to the state (negative) and doubtful lines left out.
+-- How much of what was awarded goes to RUTs of the register. The served copy has no RUT of possible natural persons: they are told by tipo_doc, so that
+-- the figures are the same in both databases. Sales, money paid to the state (negative) and doubtful lines left out.
 drop view if exists v_cobertura_rupe;
 create view v_cobertura_rupe as
-select anio, moneda, count(distinct rut) as ruts, count(distinct case when en_rupe = 1 then rut end) as ruts_en_rupe,
-       round(sum(monto_sin_impuestos), 2) as total, round(sum(case when rut is not null then monto_sin_impuestos end), 2) as total_con_rut,
+select anio, moneda, count(distinct case when rut is not null or tipo_doc = 'RUT' and posible_persona_fisica = 1 then proveedor_id end) as ruts,
+       count(distinct case when en_rupe = 1 then proveedor_id end) as ruts_en_rupe, round(sum(monto_sin_impuestos), 2) as total,
+       round(sum(case when rut is not null or tipo_doc = 'RUT' and posible_persona_fisica = 1 then monto_sin_impuestos end), 2) as total_con_rut,
        round(sum(case when en_rupe = 1 then monto_sin_impuestos end), 2) as total_en_rupe
 from v_adjudicaciones where es_venta = 0 and monto_dudoso = 0 and monto_sin_impuestos > 0 group by anio, moneda;
 

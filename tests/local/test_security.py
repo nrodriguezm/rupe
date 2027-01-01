@@ -126,9 +126,9 @@ def test_the_copy_is_made_out_of_sight_and_keeps_every_supplier(database, tmp_pa
     database.commit()
     target, seen, redact = tmp_path / "public" / "rupe.db", [], publish._redact
 
-    def look(conn, known):
+    def look(conn, *numbers):
         seen.append([p.name for p in target.parent.iterdir()])
-        return redact(conn, known)
+        return redact(conn, *numbers)
 
     monkeypatch.setattr(publish, "_redact", look)
     publish.publish(settings.DB_PATH, target)
@@ -143,6 +143,73 @@ def test_tools_work_on_the_copy(copy):
                             ("rupe_buyer_awards", {"buyer": "intendencia de prueba"}), ("rupe_search_publications", {"query": "ferretería"}),
                             ("rupe_get_publication", {"publicacion_id": "900001"}), ("rupe_sql_query", {"sql": "select * from v_adjudicaciones"})):
         assert "error" not in call_tool(name, arguments), name
+
+
+PERSON_RUT, COMPANY_RUT = "219999990032", "219999990016"
+
+
+@pytest.fixture
+def sole_proprietor(database):
+    """A possible natural person with a RUT: wins, bids, is in the register, and has the number written in two texts."""
+    person = database.execute("insert into proveedores (tipo_doc, doc, rut, rut_valido, nombre, posible_persona_fisica) values ('RUT', ?, ?, 1, 'x', 1) returning id",
+                              (PERSON_RUT, PERSON_RUT)).fetchone()[0]
+    name = "GOMEZ INEXISTENTE PEDRO"
+    database.execute("update adjudicaciones set proveedor_id = ?, proveedor_rut = ?, proveedor_nombre = ?, descripcion = 'SERVICIO DE 21.999999.0032' "
+                     "where orden = (select max(orden) from adjudicaciones)", (person, PERSON_RUT, name))
+    database.execute("insert into participantes values ('900001', ?, ?)", (person, name))
+    database.executemany("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, estado) "
+                         "values ('URUGUAY', 'RUT', ?, ?, ?, ?, ?, 'ACTIVO')",
+                         [(PERSON_RUT, PERSON_RUT, name, name, 1), ("219999990057", "219999990057", "LOPEZ IRREAL ANA", "LOPEZ IRREAL ANA", 1),
+                          (COMPANY_RUT, COMPANY_RUT, "FERRETERIA INVENTADA S A", "FERRETERIA INVENTADA S A", 1)])
+    suppliers.build(database)
+    database.execute("update compras set articulos = 'TALLER, RUT 219999990032' where id = '900001'")
+    database.commit()
+    assert database.execute("select posible_persona_fisica, rut from proveedores where id = ?", (person,)).fetchone()[:] == (1, PERSON_RUT)
+    return person
+
+
+def _every_tool(person):
+    return [call_tool(name, arguments) for name, arguments in (
+        ("rupe_describe_schema", {}), ("rupe_find_supplier", {"text": "gomez inexistente"}), ("rupe_supplier_awards", {"proveedor_id": person}),
+        ("rupe_supplier_awards", {"name": "gomez inexistente"}), ("rupe_supplier_awards", {"name": "inexistente"}), ("rupe_buyer_awards", {"buyer": "intendencia de prueba"}),
+        ("rupe_search_publications", {}), ("rupe_get_publication", {"publicacion_id": "900001"}), ("rupe_get_publication", {"publicacion_id": "i900003"}))]
+
+
+def test_no_tool_gives_the_rut_of_a_possible_person(database, sole_proprietor):
+    """From the whole database too, where only rupe_sql_query could read it."""
+    database.execute("update compras set articulos = null")
+    database.execute("update adjudicaciones set descripcion = 'SERVICIO'")
+    database.commit()
+    results = _every_tool(sole_proprietor)
+    assert PERSON_RUT not in json.dumps(results) and COMPANY_RUT in json.dumps(results)
+    assert results[1]["suppliers"][0]["nombre"] == "GOMEZ INEXISTENTE PEDRO" and results[1]["suppliers"][0]["rut"] is None       # the name stays
+    assert results[2]["totals"] and "natural person" in results[2]["note"]
+    assert {"nombre": "GOMEZ INEXISTENTE PEDRO", "rut": None, "tipo_doc": "RUT"} in results[7]["participants"]
+    assert "GOMEZ INEXISTENTE PEDRO" in [a["proveedor"] for a in results[7]["awards"]] and "rut null" in results[7]["note"]
+
+
+def test_the_copy_holds_no_rut_of_a_possible_person(database, sole_proprietor, tmp_path, monkeypatch):
+    before = sql("select * from v_cobertura_rupe")["rows"]
+    report = publish.publish(settings.DB_PATH, tmp_path / "public" / "rupe.db")
+    assert report["hidden_ruts"] == 2 and report["hidden_rut_rows"]["rupe_registro"] == 2 and report["hidden_rut_rows"]["proveedores"] == 1
+    monkeypatch.setattr(settings, "DB_PATH", tmp_path / "public" / "rupe.db")
+    data = settings.DB_PATH.read_bytes()
+    for number in (PERSON_RUT, "21.999999.0032", "219999990057"):
+        assert number.encode() not in data
+    assert COMPANY_RUT.encode() in data and "GOMEZ INEXISTENTE PEDRO".encode() in data
+    assert PERSON_RUT not in json.dumps(_every_tool(sole_proprietor))
+    for table, rut, flag in (("proveedores", "rut", ""), ("rupe_registro", "rut", ""), ("v_adjudicaciones", "rut", ""),
+                             ("v_lineas l join proveedores p on p.id = l.proveedor_id", "proveedor_rut", "p.")):
+        assert sql(f"select count({rut}), count(*) > 0 from {table} where {flag}posible_persona_fisica = 1")["rows"] == [[0, 1]], table
+    # a RUT that the awards show to be a company's keeps its row of the register
+    assert sql(f"select posible_persona_fisica from rupe_registro where rut = '{COMPANY_RUT}'")["rows"] == [[0]]
+    assert sql("select * from v_cobertura_rupe")["rows"] == before
+    for arguments in ({"text": PERSON_RUT}, {"text": "21 999999 0032"}):
+        assert "hidden" in call_tool("rupe_find_supplier", arguments)["hint"]
+    error = call_tool("rupe_supplier_awards", {"rut": PERSON_RUT})["error"]
+    assert error["type"] == "not_found" and "hidden" in error["message"] and "name" in error["hint"]
+    for statement, params in ((f"select 1 from rupe_registro where rut = '{PERSON_RUT}'", None), ("select 1 from rupe_registro where rut = ?", [PERSON_RUT])):
+        assert "natural person" in sql(statement, **({"params": params} if params else {}))["note"]
 
 
 def test_publish_command_and_failures(database, tmp_path, monkeypatch):

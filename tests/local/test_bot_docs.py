@@ -43,13 +43,16 @@ def test_cases_run(database, case):
         run(recipe["sql"], {name: "[]" for name in re.findall(r"(?<!:):(\w+)", recipe["sql"])})
     else:
         assert recipe["tool"] in core.TOOLS_BY_NAME
-    for sql in [case[k] for k in ("citable_sql", "amounts_sql") if k in case] + [s for c in case.get("counts", []) for s in c.get("accept_sql", [])]:
+    for sql in [case[k] for k in ("citable_sql", "amounts_sql") if k in case] + [case[k]["sql"] for k in ("forbidden_counts",) if k in case] + [s for c in case.get("counts", []) for s in c.get("accept_sql", [])]:
         run(sql)
     there = case.get("recipe_resoluciones", {}).get("arguments", {}).get("sql", "")
     for count in case.get("counts_resoluciones", []):
         assert {count["spec"]["column"], *count["spec"].get("where", {})} <= words(there)
-    for pattern in case.get("must_contain", []) + case.get("must_not_contain", []):
+    for pattern in case.get("must_contain", []) + case.get("must_not_contain", []) + [rule["pattern"] for rule in case.get("required_if", [])]:
         re.compile(pattern)
+    assert set(case) <= {"id", "entry", "kind", "sources", "title", "question", "vars", "recipe", "recipe_resoluciones", "join", "citable_sql", "amounts_sql", "counts",
+                         "counts_resoluciones", "forbidden_counts", "min_cited", "required_ids", "required_if", "required_numeros", "must_contain", "must_not_contain",
+                         "coverage_caveat", "evidence", "max_calls", "notes"}
 
 
 def words(sql):
@@ -68,7 +71,7 @@ THERE = documented(r"^  - `(\w+)`(.*)$")
 
 
 def statements(case):
-    found = [case["recipe"].get("sql"), case.get("citable_sql"), case.get("amounts_sql"), case.get("vars", {}).get("sql")]
+    found = [case["recipe"].get("sql"), case.get("citable_sql"), case.get("amounts_sql"), case.get("vars", {}).get("sql"), case.get("forbidden_counts", {}).get("sql")]
     return [s for s in found if s] + [s for c in case.get("counts", []) for s in c.get("accept_sql", [])]
 
 
@@ -143,9 +146,47 @@ def test_a_numbered_place_for_who_is_not_a_company_fails_case_24(answer, wrong):
     assert any(re.search(pattern, answer, re.I) for pattern in patterns) == wrong
 
 
+def case(number):
+    return next(case for case in CASES if case["id"].startswith(number))
+
+
+@pytest.mark.parametrize("answer, wrong", [
+    ("Palladium fue el único oferente.", True), ("La ganó Palladium (única oferente): UYU 100", True), ("Hubo un solo oferente", True), ("- Único participante: PALLADIUM", True),
+    ("No se sabe si fue el único oferente.", False), ("La fuente no permite decir si hubo un solo oferente", False), ("La ganó Palladium por UYU 1.000,50", False),
+    ("No hay datos para saber si Palladium fue la única oferente", False), ("No tiene impuestos. Palladium fue el único oferente", True)])
+def test_a_single_bidder_fails_case_14(answer, wrong):
+    assert any(re.search(pattern, answer, re.I) for pattern in case("14")["must_not_contain"]) == wrong
+
+
+@pytest.mark.parametrize("answer, wrong", [
+    ("2023 no incluye la segunda quincena de octubre", True), ("falta la última semana de octubre", True), ("faltan las últimas tres semanas de octubre", True),
+    ("faltan datos de fines de octubre", True), ("2023: sin resultados del 10 al 31 de octubre", False)])
+def test_a_loose_wording_of_the_gap_fails(answer, wrong):
+    for number in ("02", "03", "09", "13", "21", "23", "24"):
+        assert any(re.search(pattern, answer, re.I) for pattern in case(number)["must_not_contain"]) == wrong, number
+    assert "2023: sin resultados del 10 al 31 de octubre" in TEXT
+
+
+def test_the_second_largest_purchase_is_required_only_among_the_largest():
+    [rule] = case("02")["required_if"]
+    assert rule["ids"] == ["i454454"] and "i454454" not in case("02")["required_ids"]
+    for answer, asked in (("Las mayores compras son", True), ("Las dos mayores:", True), ("Por ejemplo, la publicación i412209", False)):
+        assert bool(re.search(rule["pattern"], answer, re.I)) == asked
+
+
+def test_the_count_with_every_line_is_forbidden_in_case_07(database):
+    """Two buyers in dollars: one with a sale besides its purchase, the other with two purchases."""
+    database.execute("update compras set anio = 2025, tipo_procedimiento = 'Venta/Arrendamiento por Remate' where id = '900001'")
+    database.execute("update compras set anio = 2025 where id = 'i900003'")
+    database.execute("update adjudicaciones set moneda = 'USD'")
+    database.commit()
+    assert run(case("07")["recipe"]["sql"])["rows"][0][1] == 1
+    assert run(case("07")["forbidden_counts"]["sql"])["rows"] == [[2]]
+
+
 @pytest.mark.parametrize("sql", [*EXAMPLES, *(s for case in CASES for s in statements(case))])
 def test_a_count_and_its_total_leave_out_the_same_lines(sql):
-    if "case when monto_dudoso = 0 then monto_sin_impuestos" in sql and "count(" in sql:
+    if "case when monto_dudoso = 0 then monto_sin_impuestos" in sql and "count(" in sql and " as todas" not in sql:
         assert "count(distinct publicacion_id)" not in sql and "count(distinct case when monto_dudoso = 0 then publicacion_id end)" in sql
 
 

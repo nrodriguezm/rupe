@@ -19,12 +19,15 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 | `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, `publicaciones_distintas` (each purchase once), buyers, latest awards; a row of `totals` with `lineas_dudosas` also has `publicaciones_sin_dudosas` and `total_sin_impuestos_sin_dudosas`; `sin_adjudicaciones` for a supplier of the register that won nothing |
 | `rupe_buyer_awards` | `buyer`, dates, `limit` | totals, `publicaciones_distintas`, top suppliers per currency (individuals grouped), largest awards |
 | `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total and ranked list |
-| `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication; `related_totals` (with taxes) and `extensions_totals` (without) count and add its extensions |
+| `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication; `related_totals` (with taxes) and `extensions_totals` (without) count and add its extensions; `oferentes_conocidos: false` with `oferentes_nota` when the source lists the winners and almost no other bidder (ids with `i`, and the yearly files) |
 
 `buyer` takes words of the agency or unit name, or an acronym (`rupe/tools/buyers.py`: UTE, OSE, ASSE, IMM, `IM Canelones` ...); `buyer_read_as` says which buyer an acronym meant.
 Words of four letters or less must be whole words. A buyer that matches nothing is the error `not_found`, with `buyer_suggestions` (names that are alike; empty when there is none), in the three tools that have the argument.
 
 Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exception.
+
+A purchase without a number has `numero: null` and `numero_nota`; `rupe_sql_query` says it in `note` when a column `numero` has a null. `coverage.anios_con_huecos[].frase` is the
+wording of a gap, to be copied ("2023: sin resultados del 10 al 31 de octubre"). The tools never give the `rut` of a supplier with `posible_persona_fisica = 1`: see below.
 
 Every tool reads both sources, each publication once. Totals are `total_sin_impuestos`; `total_con_impuestos` is null unless every line has it.
 
@@ -127,7 +130,8 @@ rupe tool rupe_buyer_awards '{"buyer": "hospital maciel", "date_from": "2026-01-
 Three barriers for the document numbers of persons:
 
 1. **The HTTP server only answers from the copy made by `rupe publish`.** That copy has no `documentos_personales`, `raw_files`, `raw_items`, `archivos` or `pipeline_runs`, and C.I.
-   numbers are taken out of its texts and of its full-text index.
+   numbers are taken out of its texts and of its full-text index. It has no RUT of a possible natural person either (`posible_persona_fisica = 1`): null in `proveedores`,
+   `rupe_registro` and the award lines, masked in the texts. The name, the flag and `proveedor_id` stay, so counts and totals are the same. Such a supplier is found by name only.
 2. **A query can read the tables listed in `PUBLIC_TABLES`, `PUBLIC_VIEWS` and `PUBLIC_FTS`** (`rupe/tools/core.py`) and nothing else. A new table must be added to one
    of the lists, or a test and `rupe publish` fail. The only PRAGMAs are `table_info` and `table_xinfo`.
 3. **Results are masked again** before they leave. If the list of numbers cannot be read, the answer is an error.
@@ -137,6 +141,7 @@ Also:
 - The file is opened `mode=ro`, with `query_only` and no `ATTACH`.
 - Tools see the type of a personal document and an opaque reference (`P-12`).
 - Limits: 10 s and 20,000 characters per query, 60 columns, 200 KB per value, a million characters per result (200,000 over HTTP), 300 MB of memory, three tools at a time.
-- From the shell (`rupe sql`, `rupe tool`) and over stdio the full database is used: barrier 2 applies, and 3 only with `RUPE_MASK_CI=1`.
-- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers are not.
+- From the shell (`rupe sql`, `rupe tool`) and over stdio the full database is used: barrier 2 applies, and 3 only with `RUPE_MASK_CI=1`. There `rupe_sql_query` can read the RUTs of
+  possible natural persons; the other tools do not give them.
+- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers, RUT included, are not.
 - Contact names, e-mails and phones on the pages and in the files are not extracted; the register's fiscal address is not loaded.

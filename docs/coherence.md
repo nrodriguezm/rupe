@@ -8,14 +8,15 @@ Two repositories and two databases, one set of conventions, so one chatbot can l
 | Amounts | a number next to its currency code: `UYU`, `USD`, `EUR`, `UR`, `UI`. Never added across currencies |
 | Dates | ISO text, `yyyy-mm-dd`; `anio` is an integer |
 | Names | matched UPPERCASE without accents (`*_norm`); `rupe_norm()` and `reso_norm()` are the same function, both available here |
-| Individuals | `posible_persona_fisica = 1`; grouped, not named, in rankings. C.I. numbers never leave the tools |
+| Individuals | `posible_persona_fisica = 1`; grouped, not named, in rankings. C.I. numbers never leave the tools, nor does the RUT of a possible individual leave the served copy |
 | Tools | same result and error shapes. Every name here starts with `rupe_`, so nothing collides with the ten tools there |
 | Canonical name | the RUPE register's, when the RUT is in it (`proveedores.nombre`, `en_rupe = 1`) |
 | Runs | idempotent stages logged in `pipeline_runs` |
 
 ## Matching a company
 
-1. By RUT: `actores.rut` there = `proveedores.rut` here. This is the only automatic match.
+1. By RUT: `actores.rut` there = `proveedores.rut` here. This is the only automatic match. It does not work for a supplier flagged as a possible natural person, whose RUT the served copy
+   leaves out; 28 RUTs of companies or organisations there (2027-01-01) are flagged here because their name has no legal form. Look for those by name.
 2. When there is no RUT there (the resolution prints only a name), `rupe_find_supplier` with the distinctive words gives
    candidates. Show them; do not assume that equal names are one company.
 
