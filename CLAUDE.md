@@ -6,8 +6,10 @@ reference and `docs/plans/` for design docs.
 ## Current state (read this first)
 
 - The live code is the `rupe/` package: SQLite, no Supabase. See `README.md`, `docs/querying.md`, `docs/coherence.md`,
-  `docs/deploy-spider1.md` and `docs/plan.md`. Tests: `uv run pytest` (`tests/local`, invented fixtures only).
+  `docs/bulk.md`, `docs/deploy-spider1.md` and `docs/plan.md`. Tests: `uv run pytest` (`tests/local`, invented fixtures only).
 - `pipeline/`, `apps/`, `scripts/` and the spider1 section below describe the legacy Postgres pipeline. `rupe/` must not import it.
+- Two sources (pages of the site, ARCE's yearly files) are joined in `compras` and `v_adjudicaciones`. Never add the tables of one to the other's.
+- A new table goes in `PUBLIC_TABLES` or `INTERNAL_TABLES` of `rupe/tools/core.py`. The HTTP server serves only the copy of `rupe publish`.
 - Do not request anything from government sites without the owner's approval (`docs/plan.md`). `rupe collect` only prints a plan; never add
   `--start`, nor start the service `rupe-collect`, without it.
 - On spider1 the work directory is `~/rupe`. `~/.openclaw/workspace/rupe` is a read-only source of raw files; its uncommitted

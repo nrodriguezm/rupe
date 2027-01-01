@@ -13,6 +13,22 @@ def norm(text) -> str:
     return " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().split())
 
 
+_FORMAS = (("SOCIEDAD POR ACCIONES SIMPLIFICADAS?", "SAS"), ("SOCIEDAD ANONIMA SIMPLIFICADA", "SAS"),
+           ("SOCIEDAD (?:DE )?RESPONSABILIDAD (?:LIMITADA|LTDA)", "SRL"), ("SOCIEDAD ANONIMA", "SA"), ("LIMITADA|LTDA", "SRL"))
+
+
+def nombre_clave(nombre) -> str:
+    """The key used to compare company names (steps in docs/coherence.md): `norm`, no punctuation, one way of
+    writing each legal form. 'Pérez & Cía. S.A.' = 'PEREZ Y CIA SOCIEDAD ANONIMA' = 'PEREZ Y CIA SA'."""
+    text = re.sub(r"['’‘`´]", "", str(nombre or ""))     # before norm, which turns a loose accent into a space
+    text = " ".join(re.sub(r"[^A-Z0-9]+", " ", norm(text).replace("&", " Y ")).split())
+    text = re.sub(r"\b(S A S|S R L|S A)$", lambda m: m[0].replace(" ", ""), text)      # before the next line: 'B S A' is 'B SA'
+    text = re.sub(r"\b[A-Z](?: [A-Z])+\b", lambda m: m[0].replace(" ", ""), text)      # 'A N C A P' -> 'ANCAP'
+    for pattern, short in _FORMAS:
+        text = re.sub(rf"\b(?:{pattern})\b", short, text)
+    return re.sub(r"\b(SAS|SRL|SA)(?: \1\b)+", r"\1", text)
+
+
 def clean(text) -> str:
     return " ".join((text or "").replace("\ufeff", "").split())
 

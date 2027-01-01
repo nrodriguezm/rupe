@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from rupe.transforms.normalize import norm
+from rupe.transforms.normalize import nombre_clave, norm
 
 _WEIGHTS = (4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
 
@@ -77,14 +77,38 @@ def parse_documento(text: str) -> tuple[str, str]:
     return "OTRO", text.strip().strip("()").strip()
 
 
+def _rut(numero: str) -> tuple[str, str]:
+    """What the source calls a RUT. One as short as a C.I. is treated as a person's document: it must not be readable."""
+    if rut := normalize_rut(numero):
+        return "RUT", rut
+    return ("RUT" if len(re.sub(r"\D", "", numero)) > 8 else "OTRO"), numero
+
+
 def documento(tipo: str, numero: str) -> tuple[str, str]:
     tipo_doc = TIPOS.get(norm(tipo), "OTRO")
     numero = " ".join(numero.split())
     if tipo_doc == "RUT":
-        return "RUT", normalize_rut(numero) or numero
+        return _rut(numero)
     if tipo_doc == "CI":
         return "CI", re.sub(r"\D", "", numero) or numero
     return tipo_doc, numero
+
+
+# Prefix of the official files ('R/219999990011') -> tipo_doc. Anything else is treated as a person's document.
+_LETRAS = {"R": "RUT", "C": "CI", "E": "CI_EXTRANJERA", "P": "PASAPORTE", "N": "NIE", "G": "GENERICO", "X": "EMPRESA_EXTRANJERA", "T": "TESORERIA"}
+
+
+def documento_ocds(identificador: str) -> tuple[str, str]:
+    """'R/219999990011' -> ('RUT', '219999990011')."""
+    letra, barra, numero = identificador.partition("/")
+    if not barra:
+        return "OTRO", " ".join(identificador.split())
+    tipo, numero = _LETRAS.get(letra.strip().upper(), "OTRO"), " ".join(numero.split())
+    if tipo == "RUT":
+        return _rut(numero)
+    if tipo == "CI":
+        return tipo, re.sub(r"\D", "", numero) or numero
+    return tipo, numero
 
 
 # ---------------------------------------------------------------- is this supplier a natural person?
@@ -106,6 +130,28 @@ def _tokens(nombre: str) -> list[str]:
     # 'HNOS S A' -> 'HNOS SA': runs of single letters are one abbreviation
     text = re.sub(r"\b(?:[A-Z] )+[A-Z]\b", lambda m: m[0].replace(" ", ""), text)
     return text.split()
+
+
+# Left out: CIA, a surname too, and the ones that are as likely two initials. 'SA' counts inside a name ('X SA EN LIQUIDACION'), but
+# not as its first word, where it is the surname, unless written 'S A'.
+_FORMAS = _LEGAL - {"CIA", "AG", "BV", "NV", "SL", "SPA"} | {"COLECTIVA", "COMANDITA", "GIE", "SUCURSAL"}
+# Also surnames or given names in the register: on their own they prove nothing.
+_AMBIGUAS = frozenset("CAMARA IGLESIA CAJA BANCO URUGUAY CORREO JUNTA CONGRESO".split())
+_MAS_ORG = frozenset("""
+    VIVIENDA VIVIENDAS DEPORTIVO DEPORTIVA ATLETICO ATLETICA CULTURAL VECINAL SINDICAL EDIFICIO CONDOMINIO COPROPIEDAD CONFEDERACION
+    AGRUPACION LIGA UNIDAD SECRETARIA OFICINA PROGRAMA EMBAJADA ESCUELA LICEO MUSEO BIBLIOTECA PARROQUIA OBISPADO DIOCESIS HOGAR
+    COORDINADORA PLENARIO FOMENTO AGROPECUARIA AGRARIA JUBILADOS PENSIONISTAS FUNCIONARIOS TRABAJADORES VECINOS PVS CAIF
+    DEPARTAMENTAL HOTELERA INDUSTRIA COMERCIO TURISMO EVANGELICA CATOLICA BIBLICA PENTECOSTAL NOTARIAL
+    JUBILACIONES SEGUROS PREVISION NACION HIPOTECARIO REPUBLICA EMPRESARIAL INMOBILIARIA INGENIERIA PRODUCCIONES ROTARY ACADEMIA CINEMATECA MUTUAL AEREA
+""".split())
+_SEGURAS = (_ORG | _MAS_ORG) - _AMBIGUAS
+
+
+def es_organizacion(nombre: str) -> bool:
+    """True only when the name says so: a legal form or a word of organisations. For what leaves this database. The
+    opposite default of `posible_persona_fisica`: a name that says nothing ('PEREZ INEXISTENTE JUANA') is a person."""
+    key = nombre_clave(re.sub(r"^\W*(?:(?:DE|DA) )?S[AÁ] ", "", nombre or "", flags=re.I))
+    return any(w in _FORMAS or w in _SEGURAS for w in key.split()) or bool(re.search(r"\bY CIA\b|^CRUZ ROJA\b", key))
 
 
 def posible_persona_fisica(tipo_doc: str, nombre: str) -> int:

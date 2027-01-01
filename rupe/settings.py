@@ -4,6 +4,8 @@ from pathlib import Path
 
 DATA_DIR = Path(os.getenv("RUPE_DATA_DIR", "data"))
 DB_PATH = Path(os.getenv("RUPE_DB_PATH", str(DATA_DIR / "rupe.db")))
+# The copy without personal documents that the HTTP server serves (`rupe publish`).
+PUBLIC_DB_PATH = Path(os.getenv("RUPE_PUBLIC_DB_PATH", str(DATA_DIR / "public" / "rupe.db")))
 # Where the collector writes: detail/, items/ and ampliaciones/.
 COLLECT_DIR = Path(os.getenv("RUPE_COLLECT_DIR", str(DATA_DIR / "raw")))
 # Directories with detail/, items/, attachments/ and attachment_text/, separated by ':'. Only ever read.
@@ -12,6 +14,8 @@ RAW_DIR = os.getenv("RUPE_RAW_DIR", str(COLLECT_DIR))
 SITE = os.getenv("RUPE_SITE", "https://www.comprasestatales.gub.uy")
 SOURCE_URL = "https://www.comprasestatales.gub.uy/consultas/detalle/id/{id}"
 RUPE_DATASET_PAGE = "https://catalogodatos.gub.uy/dataset/arce-registro-unico-de-proveedores-del-estado-rupe-2026"
+
+BULK_DATASET_PAGE = "https://catalogodatos.gub.uy/dataset/arce-datos-historicos-de-compras"
 
 
 def raw_dirs(value=None) -> list[Path]:

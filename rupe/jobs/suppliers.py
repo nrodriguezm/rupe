@@ -18,17 +18,22 @@ _COLUMNS = ("PAIS_PROV", "IDENTIFICACION_PROV", "DENOMINACION_SOCIAL_PROV", "DOM
 
 
 def build(conn) -> dict:
-    """Recompute names, counts and dates of every supplier. Same input, same result."""
+    """Recompute names, counts and dates of every supplier, from the pages and the official files. Same input, same result."""
+    from rupe.jobs import unify
+
+    sources = unify.build(conn)
     conn.execute("delete from proveedor_nombres")
     conn.execute("""
         insert into proveedor_nombres (proveedor_id, nombre, n)
         select proveedor_id, nombre, count(*) from (
           select proveedor_id, publicacion_id, proveedor_nombre as nombre from adjudicaciones
-          union select proveedor_id, publicacion_id, nombre from participantes)
+          union select proveedor_id, publicacion_id, nombre from participantes
+          union select proveedor_id, publicacion_id, proveedor_nombre from ocds_adjudicaciones)
         where proveedor_id is not null and coalesce(nombre, '') <> '' group by 1, 2""")
     # suppliers whose publications were replaced by a later capture
     orphans = conn.execute("delete from proveedores where not exists (select 1 from proveedor_nombres n where n.proveedor_id = id) "
                            "and not exists (select 1 from adjudicaciones a where a.proveedor_id = proveedores.id) "
+                           "and not exists (select 1 from ocds_adjudicaciones o where o.proveedor_id = proveedores.id) "
                            "and not exists (select 1 from participantes p where p.proveedor_id = proveedores.id)").rowcount
     names: dict[int, list] = {}
     for pid, nombre, n in conn.execute("select proveedor_id, nombre, n from proveedor_nombres order by proveedor_id, n desc, nombre"):
@@ -42,9 +47,8 @@ def build(conn) -> dict:
         [(name := registro.get(k, v[0]), norm(name), len(v), min(posible_persona_fisica(tipos[k], x) for x in {name, *v}), k)
          for k, v in names.items()])
     conn.execute("""
-        with a as (select a.proveedor_id as k, count(distinct a.publicacion_id) as n, min(p.fecha_publicacion) as d0,
-                          max(p.fecha_publicacion) as d1
-                   from adjudicaciones a join publicaciones p on p.id = a.publicacion_id group by 1),
+        with a as (select a.proveedor_id as k, count(distinct a.publicacion_id) as n, min(c.fecha) as d0, max(c.fecha) as d1
+                   from v_lineas a join compras c on c.id = a.publicacion_id where c.estado like 'adjudicada%' group by 1),
              b as (select t.proveedor_id as k, count(*) as n, min(p.fecha_publicacion) as d0, max(p.fecha_publicacion) as d1
                    from participantes t join publicaciones p on p.id = t.publicacion_id group by 1)
         update proveedores set
@@ -59,7 +63,7 @@ def build(conn) -> dict:
     conn.execute("analyze")
     conn.commit()
     row = conn.execute("select count(*), count(distinct rut), sum(rut_valido = 0), sum(posible_persona_fisica), sum(en_rupe) from proveedores").fetchone()
-    return {"proveedores": row[0], "ruts": row[1], "rut_invalidos": row[2], "posibles_personas": row[3], "ruts_en_rupe": row[4], "orphans_removed": orphans,
+    return {"compras": sources, "proveedores": row[0], "ruts": row[1], "rut_invalidos": row[2], "posibles_personas": row[3], "ruts_en_rupe": row[4], "orphans_removed": orphans,
             "registro_rupe": conn.execute("select count(*) from rupe_registro").fetchone()[0]}
 
 

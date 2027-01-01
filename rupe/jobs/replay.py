@@ -180,7 +180,7 @@ def store(conn, d: dict, rel: str, suppliers: Suppliers) -> None:
         if d["clase"] == "resultado":
             _insert(conn, "adjudicaciones", {
                 "publicacion_id": pid, "orden": n, "proveedor_id": suppliers.get(item),
-                "proveedor_rut": item["doc"] if item.get("tipo_doc") == "RUT" and len(item["doc"]) == 12 else None,
+                "proveedor_rut": item["doc"] if item.get("tipo_doc") == "RUT" and re.fullmatch(r"[0-9]{12}", item["doc"]) else None,
                 "proveedor_nombre": item.get("nombre"), **{k: item.get(k) for k in _AWARD}})
         else:
             _insert(conn, "items_llamado", {"publicacion_id": pid, "orden": n, **{k: item.get(k) for k in _CALL}})

@@ -19,7 +19,7 @@ Two repositories and two databases, one set of conventions, so one chatbot can l
 2. When there is no RUT there (the resolution prints only a name), `rupe_find_supplier` with the distinctive words gives
    candidates. Show them; do not assume that equal names are one company.
 
-On 2026-12-31, of the 1,396 RUTs in the resolutions database, 273 are suppliers here, 144 of them suppliers of the
+On 2026-12-31, before the yearly files were loaded, of the 1,396 RUTs in the resolutions database, 273 are suppliers here, 144 of them suppliers of the
 Intendencia. The periods overlap only from October 2025
 (first resolution loaded) to mid-April 2026 (last publication).
 
@@ -56,16 +56,43 @@ How right are they? Two checks of the second comparison:
 of each RUT (`rut_fuente = 'rupe_nombre'`) so that it can be told from one printed in a resolution, and never let it replace one. 29 of the
 327 RUTs already belong to another actor there: those are two actors to merge, or a wrong match; they need a look.
 
-**Proposed export**, not built: a small SQLite file (or CSV) `rupe_registro_export` with `rut`, `nombre` (canonical), `nombre_clave` (the
-second comparison), `estado`, `posible_persona_fisica`, `mes`, one row per RUT, without C.I. rows, addresses or foreign numbers. About 107,000
-rows, 10 MB, made again when a new month is loaded. The other project would join by `rut` for names and status, and by `nombre_clave` for the
-missing RUTs.
+### The export: `ruts.csv`
+
+`rupe export-ruts [--dir DIR]` writes `ruts.csv` (default `$RUPE_DATA_DIR/export/`, on spider1 `~/rupe-data/export/ruts.csv`): UTF-8, comma, header
+`rut,nombre,estado,nombre_norm`, one row per RUT of the register with a right check digit, ordered by RUT. Run it again after loading a new
+month. **Companies and organisations only**: no C.I. rows, no foreign numbers, no addresses, and no sole proprietors, who hold a RUT with 12 digits like any company.
+
+Who stays is decided by the name (`es_organizacion` in `rupe/transforms/documentos.py`), and a name that says nothing is a person. A row is kept when its name has:
+
+- a legal form (`SA`, `SAS`, `SRL`, `SC`, `Y CIA`, `SUCURSAL`, ...; not `CIA` alone, nor the ones that could be two initials, like `SL`), after the steps below, so that `S.A.` counts; or
+- a word of organisations (`COOPERATIVA`, `ASOCIACION`, `CLUB`, `FUNDACION`, `INTENDENCIA`, `VIVIENDA`, `EDIFICIO`, ...).
+
+Words that are also surnames or given names here do not count alone: `CAMARA`, `IGLESIA`, `CAJA`, `BANCO`, `URUGUAY`, `MERCADO`, `BAUTISTA`. Of the 107,458 right RUTs of November 2026,
+38,386 stay and 69,072 are left out. Samples of 50 of each were read: no person among the kept, no organisation among the dropped. The cost is a few hundred real organisations with
+nothing in the name to tell (`AGAPE`, `MANOS DEL URUGUAY`); look for those with the query tools. The rule is by name, so a stray person is possible.
+
+- `nombre`: the register's name, as printed there. `estado`: `ACTIVO`, `EN INGRESO`, `BAJA DGI`, `BAJA VOLUNTARIA`.
+- `nombre_norm`: the comparison key, **not** the `*_norm` of the databases (which keep punctuation and the legal form). Apply the same steps to
+  the other name and compare for equality (`nombre_clave` in `rupe/transforms/normalize.py`):
+
+1. Delete apostrophes and loose accents (`D'Angelo` -> `DAngelo`).
+2. `norm`: Unicode NFKD, combining marks dropped (`Á` -> `A`, `Ñ` -> `N`, `Ü` -> `U`), uppercase, spaces collapsed.
+3. `&` -> ` Y `. Then every run of characters other than `A-Z` and `0-9` -> one space; trim.
+4. A final `S A S`, `S R L` or `S A` is joined (`SAS`, `SRL`, `SA`).
+5. Every other run of single letters is joined: `A N C A P` -> `ANCAP`, `J C PEREZ` -> `JC PEREZ`.
+6. Legal forms, as whole words anywhere, in this order: `SOCIEDAD POR ACCIONES SIMPLIFICADA(S)` and `SOCIEDAD ANONIMA SIMPLIFICADA` -> `SAS`;
+   `SOCIEDAD [DE] RESPONSABILIDAD LIMITADA` (or `LTDA`) -> `SRL`; `SOCIEDAD ANONIMA` -> `SA`; `LIMITADA`, `LTDA` -> `SRL`.
+7. A legal form repeated in a row is kept once.
+
+The legal form is unified, not removed: `X SA` and `X SRL` stay different. The key is not unique: when several RUTs share one, do not choose.
+The 327 matches above were measured with an earlier version of these steps.
 
 ## The Intendencia de Montevideo here
 
 - Agency: `inciso_norm = 'INTENDENCIA DE MONTEVIDEO'`.
 - That agency has two units. The executive is `unidad_norm = 'INTENDENCIA DE MONTEVIDEO'`; the legislature is
   `unidad_norm = 'JUNTA DEPARTAMENTAL DE MONTEVIDEO'`. For the body that signs the resolutions use both conditions.
+- Most of its purchases (17 of 20 in 2024) are direct, without a call, and come from the yearly files without number or object: they can only be matched by company, date and amount.
 - Its publications have ids starting with `i`, and numbers with a letter: `D` direct purchase, `A` abbreviated tender,
   `P` public tender (`P176579/2025`).
 

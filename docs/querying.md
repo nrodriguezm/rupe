@@ -4,7 +4,7 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 
 | From | How |
 |---|---|
-| Shell | `rupe sql "select ..."`, `rupe tool NAME '{json}'`, `rupe stats` |
+| Shell | `rupe sql "select ..."`, `rupe tool NAME '{json}'`, `rupe stats`, `rupe compare` |
 | MCP client on the same machine | `rupe mcp` (stdio) |
 | MCP client elsewhere / a chatbot | `rupe mcp --http HOST:PORT`, path `/mcp`, `Authorization: Bearer $RUPE_MCP_TOKEN` |
 | Python | `from rupe.tools import call_tool, tool_specs` |
@@ -23,18 +23,37 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 
 Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exception.
 
+Every tool reads both sources, each publication once. Totals are `total_sin_impuestos`; `total_con_impuestos` is null unless every line has it.
+
 ## Data model
 
-- `publicaciones`: one row per publication id, from its latest capture. `clase` = `llamado` (call) or `resultado`
-  (outcome); `estado` = `llamado`, `adjudicada_totalmente`, `adjudicada_parcialmente`, `desierta`, `sin_efecto`,
-  `ofertas_rechazadas`, `lista_corta_seleccionada`. Ids starting with `i` are purchases another system published.
-- `adjudicaciones`: one row per item, variation and supplier. `precio_unitario` is without taxes, `monto_total` with taxes.
+**Use these for questions:**
+
+- `compras`: one row per publication. `clase` = `llamado` (call without a known outcome) or `resultado` (outcome). `fuente`: `pagina` (the site) or `archivo` (ARCE's yearly
+  file). `estado`: from the pages `adjudicada_totalmente`, `adjudicada_parcialmente`, `desierta`, `sin_efecto`, `ofertas_rechazadas`, `lista_corta_seleccionada`; from the files
+  only `adjudicada`, `sin_adjudicacion`; calls are `llamado` or `llamado_cancelado`. For all awards: `estado like 'adjudicada%'`. `articulos` says what was bought when there is no
+  `objeto`. `original_id`: this is an extension of that publication. Full text: `compras_fts`.
+- `v_adjudicaciones`: one row per award line, joined with its publication and supplier. `monto_sin_impuestos` in every line; `monto_con_impuestos` only from the pages.
+- `v_proveedor_anual`, `v_comprador_anual`, `v_comprador_proveedor`, `v_publicaciones_estado`, `v_cobertura_rupe`, `v_cobertura_fuentes`.
+- `v_lineas`: every line as published, also those of void or rejected outcomes and short lists, which `v_adjudicaciones` leaves out.
 - `proveedores`: one row per document. `rut` is filled only for RUTs. `nombre` is the register's when the RUT is in it (`en_rupe = 1`), else
   the spelling seen most; `proveedor_nombres` has every spelling seen. `en_rupe = 0`: the RUT is not in the register. `rupe_estado`: its status there.
-- `participantes`, `items_llamado`, `relaciones` (extensions, renewals, adjustments), `adjuntos` (links on the page),
-  `archivos` (files on disk), `rupe_registro` (the register, below), `rupe_archivos` (which file it came from).
-- Views: `v_adjudicaciones` (one row per award line, joined), `v_proveedor_anual`, `v_comprador_anual`,
-  `v_comprador_proveedor`, `v_publicaciones_estado`, `v_cobertura_rupe`.
+- `participantes` (bidders, losers included; pages only), `relaciones` (extensions, renewals, adjustments printed on the page), `adjuntos` (links on the page),
+  `rupe_registro` (the register, below), `rupe_archivos` and `ocds_archivos` (which files they came from).
+
+**The tables of each source, for checking.** Never add one to the other: most publications of the pages are in both.
+
+- Pages: `publicaciones`, `adjudicaciones`, `items_llamado`, `publicaciones_fts`. Ids starting with `i` are purchases another system published.
+- Files: `ocds_resultados`, `ocds_adjudicaciones`, `ocds_llamados`, `ocds_items_llamado`, `ocds_compradores`.
+
+## Dates covered by each source
+
+| | Files | Pages |
+|---|---|---|
+| 2024, 2025 | every outcome: 134,916 and 110,063 | only purchases with a published call: 30,861 and 30,648 outcomes |
+| 2026 | none yet | the same, until 2026-04-13 |
+
+**Totals of 2026 are partial and cannot be compared with 2024 or 2025.** The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
 
 ## The RUPE register
 
@@ -55,43 +74,57 @@ loaded), locality, department, status. The file does not say what kind of number
 
 | Year | Award RUTs | in the register | of the UYU awarded | of the USD awarded |
 |---|---|---|---|---|
-| 2024 | 4,079 | 99.5 % | 98.2 % | 87.7 % |
-| 2025 | 4,237 | 99.9 % | 99.96 % | 93.7 % |
-| 2026 | 1,866 | 100 % | 99.98 % | 98.6 % |
+| 2024 | 10,806 | 99.4 % | 99.0 % | 29.0 % |
+| 2025 | 10,017 | 99.6 % | 99.4 % | 37.0 % |
+| 2026 (partial) | 1,866 | 100 % | 99.98 % | 98.5 % |
 
-What is missing from the amounts is foreign companies and other documents, not RUTs: of the money awarded to a RUT, over 99.99 % is in the register.
+What is missing from the amounts is foreign companies (ANCAP buys its crude oil from them) and other documents, not RUTs: of the money awarded to a RUT, 99.99 % is in the register.
 
 ## Reading the money
 
 1. Group by `moneda`. Never add currencies. An unknown label of the source is kept as it is (`UAR`).
-2. `es_venta = 1` (`v_adjudicaciones`) is the state selling or letting: negative amounts, income. The yearly views and the
-   tools leave it out.
-3. `monto_dudoso = 1` is a line of UYU 3,000 million or more (75 million USD / EUR). There are four, all of UTE, where a
-   total typed as a quantity is the likely reason. They are kept, counted in `lineas_dudosas`, and dominate any total that
+2. Use `monto_sin_impuestos`. `monto_con_impuestos` is null for lines of the files: a sum of it is not a total. Do not add taxes by estimate: the rate varies (22 %, 10 %, none).
+3. `moneda_inferida = 1`: the file gives no currency; it is shown as USD because 99.9 % of such lines are USD on the pages. `moneda = 'UYI'` is UR **or** UI: the file does not tell.
+4. `es_venta = 1` is the state selling, letting or granting a concession: negative prices, income. The yearly views and the tools leave it out.
+5. `monto_dudoso = 1` is a line of UYU 3,000 million or more, without taxes (100 million USD / EUR). There are nine: seven of UTE, one of ANCAP and one of a hospital service.
+   A total typed as a quantity or a price is the likely reason. They are kept, counted in `lineas_dudosas`, and dominate any total that
    includes them. Quote the total without them and say so.
-4. `cuadra = 0`: the lines do not add up to the total the page prints (29 pages; the lines and the total are both
-   stored as printed).
-   `cuadra` is null when it cannot be told (lines in several currencies, or lines missing).
-5. `paginas_items > paginas_capturadas`: the site shows 100 lines per page and the last ones were not captured (133 outcomes).
-6. Outcomes with a total but no lines (about 500, four in five of ANTEL): the page does not name the supplier.
-7. Extensions of a contract are separate pages that were never captured. `relaciones.monto` is what the original page prints.
+6. Smaller errors are not marked: look at the largest lines behind a total. `i410825` (OSE, 2024) is UYU 30,266 million with many repeated lines, a third of that year.
+7. Contracts of several years are published whole, on one date. A yearly total is what was awarded that year, not what was spent.
+8. `cuadra = 0`: the lines of the page do not add up to the total it prints (29 pages; both are
+   stored as printed). `cuadra` is null when it cannot be told (lines in several currencies, or lines missing, or lines of a file).
+9. `lineas_faltantes = 1`: the last lines are missing (the site shows 100 per page) and no file has them.
+10. Outcomes with a total but no lines (`n_items = 0`, 1,110 of 1,114 of ANTEL): neither source names the supplier. Use `compras.monto_total`.
+11. Extensions are in the totals, as publications of their own, in the years with a file. Never add `relaciones.monto`, which is the same money.
+12. Some 540 lines of the pages have no quantity and so no amount.
 
 ## Examples
 
 ```bash
-rupe sql "select proveedor, rut, publicaciones, total from v_comprador_proveedor
-          where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2026 and moneda = 'UYU' order by total desc limit 10"
-rupe sql "select inciso, anio, moneda, total from v_comprador_proveedor where rut = ? order by total desc" -p '"210180530011"'
-rupe sql "select p.id, p.fecha_publicacion, p.objeto from publicaciones_fts join publicaciones p on p.pid = publicaciones_fts.rowid
-          where publicaciones_fts match 'ambulancia* NOT traslado*' order by bm25(publicaciones_fts) limit 10"
+rupe sql "select proveedor, rut, publicaciones, total_sin_impuestos from v_comprador_proveedor
+          where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and posible_persona_fisica = 0
+          order by total_sin_impuestos desc limit 10"
+rupe sql "select inciso, anio, moneda, total_sin_impuestos from v_comprador_proveedor where rut = ? order by 4 desc" -p '"210180530011"'
+rupe sql "select c.id, c.fecha, coalesce(c.objeto, c.articulos) from compras_fts join compras c on c.pid = compras_fts.rowid
+          where compras_fts match 'ambulancia* NOT traslado*' order by bm25(compras_fts) limit 10"
 rupe tool rupe_buyer_awards '{"buyer": "hospital maciel", "date_from": "2026-01-01"}'
 ```
 
 ## Safety and privacy
 
-- The file is opened `mode=ro`, with `query_only`, no `ATTACH`, and an authorizer that allows reads only.
-- C.I. and other personal document numbers are stored in `documentos_personales`, which the authorizer refuses to read.
-  Tools see the type of document and an opaque reference (`P-12`).
-- Over HTTP, C.I. numbers printed inside free text are masked too, and a result over the size cap is replaced by an error.
-- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings.
-- Contact names, e-mails and phones on the pages are not extracted; the register's fiscal address is not loaded.
+Three barriers for the document numbers of persons:
+
+1. **The HTTP server only answers from the copy made by `rupe publish`.** That copy has no `documentos_personales`, `raw_files`, `raw_items`, `archivos` or `pipeline_runs`, and C.I.
+   numbers are taken out of its texts and of its full-text index.
+2. **A query can read the tables listed in `PUBLIC_TABLES`, `PUBLIC_VIEWS` and `PUBLIC_FTS`** (`rupe/tools/core.py`) and nothing else. A new table must be added to one
+   of the lists, or a test and `rupe publish` fail. The only PRAGMAs are `table_info` and `table_xinfo`.
+3. **Results are masked again** before they leave. If the list of numbers cannot be read, the answer is an error.
+
+Also:
+
+- The file is opened `mode=ro`, with `query_only` and no `ATTACH`.
+- Tools see the type of a personal document and an opaque reference (`P-12`).
+- Limits: 10 s and 20,000 characters per query, 60 columns, 200 KB per value, a million characters per result (200,000 over HTTP), 300 MB of memory, three tools at a time.
+- From the shell (`rupe sql`, `rupe tool`) and over stdio the full database is used: barrier 2 applies, and 3 only with `RUPE_MASK_CI=1`.
+- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers are not.
+- Contact names, e-mails and phones on the pages and in the files are not extracted; the register's fiscal address is not loaded.
