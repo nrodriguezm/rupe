@@ -87,6 +87,18 @@ def test_an_unknown_buyer_is_an_error_everywhere(state, tool, arguments):
     assert call_tool(tool, arguments | {"buyer": "a " * 40})["error"]["type"] == "invalid_arguments"
 
 
+@pytest.mark.parametrize("text", ["xqzw", "qwrtzx plmkjh", "xyzzyx", "comprador inexistente wxyz"])
+def test_nonsense_gets_no_suggestions(state, text):
+    error = call_tool("rupe_buyer_awards", {"buyer": text})["error"]
+    assert error["type"] == "not_found" and error["buyer_suggestions"] == []
+    assert "did you mean" not in error["hint"] and "select distinct inciso_norm, unidad_norm from compras" in error["hint"]
+
+
+def test_a_misspelled_word_is_still_suggested(state):
+    assert "MINISTERIO DE TURISMO" in call_tool("rupe_buyer_awards", {"buyer": "ministerio de turrismo"})["error"]["buyer_suggestions"]
+    assert "BANCO DE PREVISION SOCIAL" in call_tool("rupe_buyer_awards", {"buyer": "banco de previson socal"})["error"]["buyer_suggestions"]
+
+
 def test_the_notice_has_the_last_outcome_of_the_buyer(state):
     for tool, arguments in (("rupe_search_publications", {}), ("rupe_buyer_awards", {}), ("rupe_supplier_awards", {"rut": "219999990016"})):
         coverage = call_tool(tool, arguments | {"buyer": "UTE"})["coverage"]
@@ -128,6 +140,78 @@ def test_amounts_say_their_basis(database):
     assert database.execute("select count(*) from compras where monto_total is not monto_total_con_impuestos").fetchone()[0] == 0
     found_ = call_tool("rupe_search_publications", {})
     assert "WITH taxes" in found_["note"] and all(p["monto_total"] == p["monto_total_con_impuestos"] for p in found_["publications"])
+
+
+def test_extensions_are_counted_and_added(database):
+    for n, (tipo, amount, currency) in enumerate([("ampliacion", 122, "UYU"), ("ampliacion", 61.5, "UYU"), ("ampliacion", 10, "USD"), ("ajuste", None, None)]):
+        database.execute("insert into relaciones (publicacion_id, tipo, relacionada_id, monto, moneda) values ('900001', ?, ?, ?, ?)", (tipo, f"x{n}", amount, currency))
+    database.execute("delete from relaciones where publicacion_id = '900001' and relacionada_id not like 'x%'")
+    database.execute("update compras set original_id = '900001' where id = 'i900003'")
+    database.commit()
+    pub = call_tool("rupe_get_publication", {"publicacion_id": "900001"})
+    assert pub["related_totals"] == [{"tipo": "ajuste", "moneda": None, "cantidad": 1, "total_con_impuestos": None},
+                                     {"tipo": "ampliacion", "moneda": "USD", "cantidad": 1, "total_con_impuestos": 10.0},
+                                     {"tipo": "ampliacion", "moneda": "UYU", "cantidad": 2, "total_con_impuestos": 183.5}]
+    lines = database.execute("select round(sum(monto_sin_impuestos), 2) from v_adjudicaciones where publicacion_id = 'i900003'").fetchone()[0]
+    assert [(t["moneda"], t["publicaciones"], t["total_sin_impuestos"]) for t in pub["extensions_totals"]] == [("UYU", 1, lines)] and lines
+    assert [e["publicacion_id"] for e in pub["extensions"]] == ["i900003"] and "never add the two" in pub["note"]
+    database.execute("update relaciones set monto = null where relacionada_id = 'x1'")
+    database.commit()
+    totals = call_tool("rupe_get_publication", {"publicacion_id": "900001"})["related_totals"]
+    assert totals[-1] == {"tipo": "ampliacion", "moneda": "UYU", "cantidad": 2, "total_con_impuestos": None}      # not a sum of some of them
+    call = call_tool("rupe_get_publication", {"publicacion_id": "900002"})
+    assert call["related_totals"] == [] and "extensions_totals" not in call and "related_totals" not in call["note"]
+
+
+def test_a_purchase_in_two_currencies_counts_once(database):
+    database.execute("update adjudicaciones set moneda = 'USD' where publicacion_id = '900001' and orden = 1")
+    database.execute("update adjudicaciones set proveedor_id = (select id from proveedores where rut = '219999990016'), proveedor_rut = '219999990016' where publicacion_id = '900001'")
+    database.commit()
+    for tool, arguments in (("rupe_buyer_awards", {"buyer": "intendencia de prueba"}), ("rupe_supplier_awards", {"rut": "219999990016"})):
+        result = call_tool(tool, arguments)
+        assert sum(t["publicaciones"] for t in result["totals"]) == 3, result["totals"]
+        assert result["publicaciones_distintas"] == {"total": 2, "por_anio": [{"anio": 2026, "publicaciones": 1}, {"anio": 2024, "publicaciones": 1}]}
+        assert "publicaciones_distintas" in result["note"]
+        one = call_tool(tool, arguments | {"date_from": "2026-01-01"})
+        assert one["publicaciones_distintas"]["total"] == 1
+
+
+def test_no_time_for_the_last_count_keeps_the_answer(database, monkeypatch):
+    real = core._rows
+
+    def rows(conn, sql, params=()):
+        if sql.startswith("select anio, count(distinct publicacion_id) as publicaciones"):
+            raise core.ToolError("timeout", "query stopped after 10 s")
+        return real(conn, sql, params)
+
+    monkeypatch.setattr(core, "_rows", rows)
+    result = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"})
+    assert result["publicaciones_distintas"] is None and result["totals"] and result["coverage"]
+
+
+def register(database, *rows):
+    database.executemany("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, estado) "
+                         "values ('URUGUAY', 'RUT', ?, ?, ?, ?, ?, 'ACTIVO')", [(rut, rut, name, name.upper(), person) for rut, name, person in rows])
+    database.commit()
+
+
+def test_registered_without_awards(database):
+    register(database, ("019999990013", "Otra Inventada SRL", 0), ("219999990024", "Zeta Uno SA", 0), ("219999990057", "Zeta Dos SA", 0), ("219999990032", "Irreal Inexistente Ana", 1))
+    for arguments in ({"rut": "019999990013"}, {"rut": "01.999999.0013"}, {"name": "otra inventada"}, {"name": "Otra Inventada SRL", "buyer": "intendencia de prueba"}):
+        result = call_tool("rupe_supplier_awards", arguments)
+        assert "error" not in result, result
+        assert (result["supplier"]["rut"], result["supplier"]["rupe_estado"], result["supplier"]["en_rupe"], result["supplier"]["n_adjudicaciones"]) == ("019999990013", "ACTIVO", 1, 0)
+        assert result["totals"] == result["buyers"] == result["awards"] == [] and result["publicaciones_distintas"] == {"total": 0, "por_anio": []}
+        assert "RUPE register (estado: ACTIVO)" in result["sin_adjudicaciones"] and result["coverage"]["fecha_max"]
+    known = call_tool("rupe_supplier_awards", {"rut": "219999990016"})
+    assert "sin_adjudicaciones" not in known and set(known["supplier"]) == set(result["supplier"])
+    # two of the register are candidates; an individual is not found by name, nor is a RUT that the register lacks
+    several = call_tool("rupe_supplier_awards", {"name": "zeta"})["error"]
+    assert several["type"] == "ambiguous" and [c["rut"] for c in several["candidates"]] == ["219999990057", "219999990024"]
+    for arguments in ({"name": "irreal inexistente"}, {"name": "..."}, {"name": "  "}, {"rut": "219999990040"}):
+        assert call_tool("rupe_supplier_awards", arguments)["error"]["type"] == "not_found", arguments
+    assert "register has none" in call_tool("rupe_supplier_awards", {"rut": "219999990040"})["error"]["message"]
+    assert call_tool("rupe_supplier_awards", {"proveedor_id": 999999})["error"]["type"] == "not_found"
 
 
 @pytest.mark.parametrize("sql, hint", [

@@ -21,7 +21,9 @@ def run(sql, params=None):
 
 def test_size_and_tools():
     assert len(TEXT) < 18_000
-    assert set(re.findall(r"rupe_(?!registro\b|estado\b)[a-z_]+", TEXT)) == set(core.TOOLS_BY_NAME)
+    # the host of the bot does not offer rupe_describe_schema: the file must not send the model there
+    assert set(re.findall(r"rupe_(?!registro\b|estado\b)[a-z_]+", TEXT)) == set(core.TOOLS_BY_NAME) - {"rupe_describe_schema"}
+    assert "Six tools." in TEXT
 
 
 @pytest.mark.parametrize("sql", EXAMPLES, ids=range(1, len(EXAMPLES) + 1))
@@ -43,8 +45,75 @@ def test_cases_run(database, case):
         assert recipe["tool"] in core.TOOLS_BY_NAME
     for sql in [case[k] for k in ("citable_sql", "amounts_sql") if k in case] + [s for c in case.get("counts", []) for s in c.get("accept_sql", [])]:
         run(sql)
-    for pattern in case.get("must_contain", []):
+    for pattern in case.get("must_contain", []) + case.get("must_not_contain", []):
         re.compile(pattern)
+
+
+def words(sql):
+    """The identifiers of a statement, without its texts."""
+    return set(re.findall(r"[a-z_]\w*", re.sub(r"'[^']*'", " ", sql)))
+
+
+def documented(line_start):
+    """{table: the words in code of its line}, for the lines that list columns."""
+    return {name: words(" ".join(re.findall(r"`([^`]*)`", rest))) for name, rest in re.findall(line_start, TEXT, re.M)}
+
+
+HERE = documented(r"^\*\*`(\w+)`\*\*(.*)$")
+HERE["compras_fts"] = {"objeto", "items", "comprador", "rowid"}
+THERE = documented(r"^  - `(\w+)`(.*)$")
+
+
+def statements(case):
+    found = [case["recipe"].get("sql"), case.get("citable_sql"), case.get("amounts_sql"), case.get("vars", {}).get("sql")]
+    return [s for s in found if s] + [s for c in case.get("counts", []) for s in c.get("accept_sql", [])]
+
+
+def test_the_columns_listed_exist(database):
+    for name in HERE:
+        real = {r[1] for r in database.execute(f'pragma table_info("{name}")')}
+        if name == "compras_fts":
+            assert {"objeto", "items", "comprador"} <= real
+            continue
+        line = next(line for line in TEXT.splitlines() if line.startswith(f"**`{name}`**"))
+        for group in re.findall(r"`([^`]*)`", line):
+            if ", " in group and ("compras", "comprador") != (name, group.split(", ")[-1]):
+                assert set(group.split(", ")) <= real, (name, group)
+
+
+@pytest.mark.parametrize("sql", [*EXAMPLES, *(s for case in CASES for s in statements(case))])
+def test_every_column_used_is_in_the_file(database, sql):
+    """The model cannot look up the schema: what the examples and recipes read must be listed."""
+    used, tables = words(sql), [r[0] for r in database.execute("select name from sqlite_master where type in ('table', 'view')")]
+    tables = [t for t in tables if t in used and re.search(rf"\b(?:from|join) {t}\b", sql)]
+    assert tables and set(tables) <= set(HERE)
+    for table in tables:
+        columns = {r[1] for r in database.execute(f'pragma table_info("{table}")')} & used
+        assert columns <= set().union(*(HERE[t] for t in tables)), table
+
+
+SQL_WORDS = set("select from where and or in is not null group by order desc asc limit as count sum min max round like distinct".split())
+
+
+@pytest.mark.parametrize("sql", [*(c["recipe_resoluciones"]["arguments"]["sql"] for c in CASES if "recipe_resoluciones" in c),
+                                 *re.findall(r"`(select [^`]* from v_act[^`]*)`", TEXT)])
+def test_every_column_of_the_other_source_is_in_the_file(sql):
+    view = re.search(r" from (\w+)", sql)[1]
+    assert words(sql) - SQL_WORDS - set(re.findall(r" as (\w+)", sql)) - {view} <= THERE[view]
+    if "multa" in sql or "'sanciones'" in sql:
+        assert view == "v_actor_actos" and "resultado = 'sanciona'" in sql
+
+
+SAME_MONTHS = ["Entre enero y marzo de 2025 fueron UYU 1.200 millones", "| Enero–marzo 2025 | 1.200.345.678 |", "En los mismos meses de 2025 adjudicó $ 1.200 millones",
+               "2025 (enero a marzo): UYU 1.000 millones", "Primer trimestre de 2025: 1.234 millones"]
+WHOLE_YEAR = ["2025: UYU 5.900 millones. 2026 es parcial: hasta el 28 de marzo de 2026 suma UYU 120 millones.", "En 2026 (enero a marzo) adjudicó UYU 120.000.000",
+              "No se pueden comparar, ni siquiera los mismos meses de 2025. En 2025 adjudicó UYU 5.900 millones."]
+
+
+@pytest.mark.parametrize("answer, wrong", [*((a, True) for a in SAME_MONTHS), *((a, False) for a in WHOLE_YEAR)])
+def test_a_same_months_figure_fails_case_08(answer, wrong):
+    patterns = next(case for case in CASES if case["id"].startswith("08"))["must_not_contain"]
+    assert any(re.search(pattern, answer, re.I) for pattern in patterns) == wrong
 
 
 def test_ids_are_unique():
