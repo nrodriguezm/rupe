@@ -1,8 +1,11 @@
+import csv
+
 import pytest
 from conftest import award_page, write
 
 from rupe import cli, db, settings
 from rupe.jobs import files, replay, suppliers
+from rupe.transforms.normalize import nombre_clave
 
 
 HEADER = "pais_prov;identificacion_prov;denominacion_social_prov;domicilio_fiscal;localidad_prov;departamento_prov;estado_prov\n"
@@ -125,3 +128,28 @@ def test_new_path_does_not_import_the_legacy_one():
     code = ("import sys, importlib; from rupe import cli; [importlib.import_module(m) for m in cli.JOB_MODULES]; import rupe.tools.mcp_server; "
             "sys.exit(any(m.split('.')[0] in ('pipeline', 'psycopg') for m in sys.modules))")
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+@pytest.mark.parametrize("names, key", [
+    (("Pérez & Cía. S.A.", "PEREZ Y CIA SOCIEDAD ANONIMA", "perez y cia  s a", "PÉREZ Y CÍA, SA"), "PEREZ Y CIA SA"),
+    (("Ñandú Ltda.", "ÑANDU S.R.L.", "Nandu Sociedad de Responsabilidad Limitada", "NANDU SRL LTDA"), "NANDU SRL"),
+    (("Laboratorio B S.A.", "LABORATORIO B SA"), "LABORATORIO B SA"),
+    (("D'Angelo S.A.S.", "DANGELO SOCIEDAD POR ACCIONES SIMPLIFICADA", "D´ANGELO SAS"), "DANGELO SAS"),
+    (("A.B.C.D.", "ABCD", "A B C D"), "ABCD"), (("LA SALSA", ), "LA SALSA"), (("", None, "..."), "")])
+def test_company_name_key(names, key):
+    assert {nombre_clave(n) for n in names} == {key}
+
+
+def test_export_ruts(database, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    with pytest.raises(SystemExit, match="not loaded"):
+        cli.main(["export-ruts"])
+    path = tmp_path / "r.csv"
+    path.write_text(HEADER + "URUGUAY;219999990016;Ferretería \"Inventada\", S.A.;RUTA 0;;;ACTIVO\nURUGUAY;219999990017;DIGITO MALO SA;;;;ACTIVO\n"
+                    "URUGUAY;99999999;PEREZ INEXISTENTE JUANA;CALLE 1;VILLA;;ACTIVO\nCHILE;AB 1;FAKE INC;;;;ACTIVO\n", encoding="utf-8")
+    suppliers.load_register(database, path)
+    assert cli.main(["export-ruts"]) == 0 and cli.main(["export-ruts"]) == 0
+    text = (tmp_path / "export/ruts.csv").read_bytes().decode("utf-8")
+    assert list(csv.reader(text.splitlines())) == [["rut", "nombre", "estado", "nombre_norm"],
+                                                   ["219999990016", 'Ferretería "Inventada", S.A.', "ACTIVO", "FERRETERIA INVENTADA SA"]]
+    assert [p.name for p in (tmp_path / "export").iterdir()] == ["ruts.csv"]

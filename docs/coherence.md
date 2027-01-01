@@ -56,10 +56,28 @@ How right are they? Two checks of the second comparison:
 of each RUT (`rut_fuente = 'rupe_nombre'`) so that it can be told from one printed in a resolution, and never let it replace one. 29 of the
 327 RUTs already belong to another actor there: those are two actors to merge, or a wrong match; they need a look.
 
-**Proposed export**, not built: a small SQLite file (or CSV) `rupe_registro_export` with `rut`, `nombre` (canonical), `nombre_clave` (the
-second comparison), `estado`, `posible_persona_fisica`, `mes`, one row per RUT, without C.I. rows, addresses or foreign numbers. About 107,000
-rows, 10 MB, made again when a new month is loaded. The other project would join by `rut` for names and status, and by `nombre_clave` for the
-missing RUTs.
+### The export: `ruts.csv`
+
+`rupe export-ruts [--dir DIR]` writes `ruts.csv` (default `$RUPE_DATA_DIR/export/`, on spider1 `~/rupe-data/export/ruts.csv`): UTF-8, comma, header
+`rut,nombre,estado,nombre_norm`, one row per RUT of the register with a right check digit, ordered by RUT. Run it again after loading a new
+month. It has no C.I. rows, no foreign numbers and no addresses; it does have individuals who trade under their own name with a RUT, so the
+file stays out of the repository.
+
+- `nombre`: the register's name, as printed there. `estado`: `ACTIVO`, `EN INGRESO`, `BAJA DGI`, `BAJA VOLUNTARIA`.
+- `nombre_norm`: the comparison key, **not** the `*_norm` of the databases (which keep punctuation and the legal form). Apply the same steps to
+  the other name and compare for equality (`nombre_clave` in `rupe/transforms/normalize.py`):
+
+1. Delete apostrophes and loose accents (`D'Angelo` -> `DAngelo`).
+2. `norm`: Unicode NFKD, combining marks dropped (`Á` -> `A`, `Ñ` -> `N`, `Ü` -> `U`), uppercase, spaces collapsed.
+3. `&` -> ` Y `. Then every run of characters other than `A-Z` and `0-9` -> one space; trim.
+4. A final `S A S`, `S R L` or `S A` is joined (`SAS`, `SRL`, `SA`).
+5. Every other run of single letters is joined: `A N C A P` -> `ANCAP`, `J C PEREZ` -> `JC PEREZ`.
+6. Legal forms, as whole words anywhere, in this order: `SOCIEDAD POR ACCIONES SIMPLIFICADA(S)` and `SOCIEDAD ANONIMA SIMPLIFICADA` -> `SAS`;
+   `SOCIEDAD [DE] RESPONSABILIDAD LIMITADA` (or `LTDA`) -> `SRL`; `SOCIEDAD ANONIMA` -> `SA`; `LIMITADA`, `LTDA` -> `SRL`.
+7. A legal form repeated in a row is kept once.
+
+The legal form is unified, not removed: `X SA` and `X SRL` stay different. The key is not unique: when several RUTs share one, do not choose.
+The 327 matches above were measured with an earlier version of these steps.
 
 ## The Intendencia de Montevideo here
 

@@ -18,6 +18,7 @@ $C run --rm rupe-job rupe replay                 # every year, under a minute; a
 $C run --rm rupe-job rupe parse --force          # after a parser change
 $C run --rm rupe-job rupe suppliers --csv /data/rupe-register/FILE --source-url URL --downloaded DATE    # a new month
 $C run --rm rupe-job rupe files                  # index of attachment files
+$C run --rm rupe-job rupe export-ruts             # ruts.csv for the sister project, in ~/rupe-data/export
 $C run --rm rupe-job rupe stats
 $C up -d rupe-mcp                                # start, or restart after a build
 ```
