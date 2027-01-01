@@ -94,6 +94,18 @@ def _items(root) -> list[dict]:
     return out
 
 
+def _pages(root) -> int:
+    """Highest page number linked under the lines (100 per page). On long lists it is a window, not the total."""
+    return max((int(n) for n in re.findall(r"/page/(\d+)", " ".join(root.xpath("//div[@id='pagination']//a/@href")))), default=1)
+
+
+def page_items(data: bytes) -> tuple[list[dict], int]:
+    """Lines and highest page number of a further page of lines (/consultas/items/id/<id>/page/<n>). Its layout was
+    never seen: this expects the boxes of the first page and returns no lines when there are none."""
+    root = html.fromstring(decode(data) or "<html/>")
+    return _items(root), _pages(root)
+
+
 def _item_values(pairs: dict[str, str]) -> dict:
     out: dict = {}
     for label, value in pairs.items():
@@ -150,7 +162,6 @@ def parse_detail(data: bytes, external_id: str) -> dict:
     recepcion = re.search(r"Recepción de ofertas hasta:\s*([\d/]+\s+[\d:]+)", _text(root.find("body")))
     rec_fecha, rec_hora = date_time(recepcion[1]) if recepcion else (None, None)
 
-    pages = [int(n) for n in re.findall(r"/page/(\d+)", " ".join(root.xpath("//div[@id='pagination']//a/@href")))]
     participantes = []
     for tr in _table(root, "PROVEEDORES PARTICIPANTES"):
         cells = [_text(td) for td in tr.findall("td")]
@@ -198,6 +209,6 @@ def parse_detail(data: bytes, external_id: str) -> dict:
         "fecha_compra": date_time(fields.get("FECHA DE COMPRA"))[0],
         "monto_total": monto, "moneda": mon, "moneda_orig": mon_orig,
         "fondos_rotatorios": {"SI": 1, "NO": 0}.get(norm(fields.get("FONDOS ROTATORIOS"))),
-        "paginas_items": max(pages, default=1),
+        "paginas_items": _pages(root),
         "items": _items(root), "participantes": participantes, "relaciones": relaciones, "adjuntos": adjuntos,
     }

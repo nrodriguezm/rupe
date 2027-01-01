@@ -29,11 +29,37 @@ Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exce
   (outcome); `estado` = `llamado`, `adjudicada_totalmente`, `adjudicada_parcialmente`, `desierta`, `sin_efecto`,
   `ofertas_rechazadas`, `lista_corta_seleccionada`. Ids starting with `i` are purchases another system published.
 - `adjudicaciones`: one row per item, variation and supplier. `precio_unitario` is without taxes, `monto_total` with taxes.
-- `proveedores`: one row per document. `rut` is filled only for RUTs. `proveedor_nombres` has every spelling.
+- `proveedores`: one row per document. `rut` is filled only for RUTs. `nombre` is the register's when the RUT is in it (`en_rupe = 1`), else
+  the spelling seen most; `proveedor_nombres` has every spelling seen. `en_rupe = 0`: the RUT is not in the register. `rupe_estado`: its status there.
 - `participantes`, `items_llamado`, `relaciones` (extensions, renewals, adjustments), `adjuntos` (links on the page),
-  `archivos` (files on disk), `rupe_registro` (the register, when loaded).
+  `archivos` (files on disk), `rupe_registro` (the register, below), `rupe_archivos` (which file it came from).
 - Views: `v_adjudicaciones` (one row per award line, joined), `v_proveedor_anual`, `v_comprador_anual`,
-  `v_comprador_proveedor`, `v_publicaciones_estado`.
+  `v_comprador_proveedor`, `v_publicaciones_estado`, `v_cobertura_rupe`.
+
+## The RUPE register
+
+Monthly CSV of the open-data catalogue; the one of November 2026 is loaded. Columns: country, identification, name, fiscal address (not
+loaded), locality, department, status. The file does not say what kind of number each identification is, so the type is deduced:
+
+| `tipo_doc` | Rule | Rows |
+|---|---|---|
+| `RUT` | Uruguay, 12 digits, or 11 that lost the leading zero and pass the check digit | 107,459 (107,458 with a valid check digit) |
+| `CI` | Uruguay, 6 to 8 digits that pass the identity-card check digit: individuals | 10,010 |
+| `EXTRANJERO` | any other country, companies and individuals | 1,245 |
+| `OTRO` | Uruguay, 9 digits, unknown | 12 |
+
+- Only the RUT is readable. Every other number is in `documentos_personales`, and `identificacion` has an opaque reference.
+- Status: `ACTIVO`, `EN INGRESO` (registration started, not finished), `BAJA DGI` (closed at the tax office), `BAJA VOLUNTARIA`. It is the status in the
+  month of the file, not on the date of an award.
+- Many RUTs belong to individuals trading under their own name: `posible_persona_fisica = 1`, by the same rule as in the awards.
+
+| Year | Award RUTs | in the register | of the UYU awarded | of the USD awarded |
+|---|---|---|---|---|
+| 2024 | 4,079 | 99.5 % | 98.2 % | 87.7 % |
+| 2025 | 4,237 | 99.9 % | 99.96 % | 93.7 % |
+| 2026 | 1,866 | 100 % | 99.98 % | 98.6 % |
+
+What is missing from the amounts is foreign companies and other documents, not RUTs: of the money awarded to a RUT, over 99.99 % is in the register.
 
 ## Reading the money
 
@@ -45,8 +71,8 @@ Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exce
    includes them. Quote the total without them and say so.
 4. `cuadra = 0`: the lines do not add up to the total the page prints (29 pages; the lines and the total are both
    stored as printed).
-   `cuadra` is null when it cannot be told (lines in several currencies, or `paginas_items > 1`).
-5. `paginas_items > 1`: the site shows 100 lines per page and only the first was captured (133 outcomes).
+   `cuadra` is null when it cannot be told (lines in several currencies, or lines missing).
+5. `paginas_items > paginas_capturadas`: the site shows 100 lines per page and the last ones were not captured (133 outcomes).
 6. Outcomes with a total but no lines (about 500, four in five of ANTEL): the page does not name the supplier.
 7. Extensions of a contract are separate pages that were never captured. `relaciones.monto` is what the original page prints.
 

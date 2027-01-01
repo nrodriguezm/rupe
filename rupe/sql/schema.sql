@@ -1,8 +1,8 @@
 -- One local file. Dates are ISO text, amounts are real numbers next to their currency, RUTs are 12-digit text.
 
--- Every raw page seen. `ultimo` = 1 on the latest capture of each publication, the one that is parsed.
+-- Every raw detail page seen. `ultimo` = 1 on the latest capture of each publication, the one that is parsed.
 create table if not exists raw_files (
-  path            text primary key,       -- relative to RUPE_RAW_DIR
+  path            text primary key,       -- relative to one of the directories of RUPE_RAW_DIR
   publicacion_id  text not null,
   capturado       text not null,          -- UTC timestamp of the capture (file mtime)
   bytes           integer not null,
@@ -14,6 +14,16 @@ create table if not exists raw_files (
 );
 create index if not exists raw_files_pub on raw_files(publicacion_id, capturado);
 create index if not exists raw_files_pending on raw_files(ultimo, parser_version, anio);
+
+-- Further pages of lines (items/<id>-p<n>-<hash>.html).
+create table if not exists raw_items (
+  path            text primary key,
+  publicacion_id  text not null,
+  pagina          integer not null,
+  capturado       text not null,
+  bytes           integer not null
+);
+create index if not exists raw_items_pub on raw_items(publicacion_id, pagina, capturado);
 
 create table if not exists publicaciones (
   pid                 integer primary key,   -- rowid of publicaciones_fts
@@ -40,7 +50,8 @@ create table if not exists publicaciones (
   moneda_orig         text,
   fondos_rotatorios   integer,
   n_items             integer not null,
-  paginas_items       integer not null,      -- > 1: only the first page (100 items) was captured
+  paginas_items       integer not null,      -- pages of lines on the site, 100 per page
+  paginas_capturadas  integer not null default 1,   -- fewer than paginas_items: the last lines are missing
   suma_items          real,                  -- sum of the awards when all are in `moneda`
   cuadra              integer,               -- 1 = suma_items equals monto_total (tolerance 1 or 0.01 %)
   source_url          text not null,
@@ -68,6 +79,7 @@ create table if not exists proveedores (
   primera_fecha           text,
   ultima_fecha            text,
   rupe_estado             text,              -- from the register, null when it was not loaded or has no such RUT
+  en_rupe                 integer,           -- 1 = the RUT is in the register (`nombre` is the register's), 0 = it is not, null = no RUT or no register
   unique (tipo_doc, doc)
 );
 create index if not exists proveedores_rut on proveedores(rut);
@@ -165,19 +177,35 @@ create table if not exists archivos (
 ) without rowid;
 create index if not exists archivos_pub on archivos(publicacion_id);
 
--- RUPE register, from a CSV. The fiscal address is not loaded: many suppliers are individuals.
+-- RUPE register, one monthly CSV at a time. The fiscal address is not loaded: many suppliers are individuals.
 create table if not exists rupe_registro (
-  pais            text,
-  identificacion  text not null,
-  rut             text,
-  denominacion    text,
-  localidad       text,
-  departamento    text,
-  estado          text,
-  archivo         text,
-  primary key (pais, identificacion)
+  pais                    text not null,
+  tipo_doc                text not null,     -- RUT | CI | EXTRANJERO | OTRO, deduced from the number (the file has no type)
+  identificacion          text not null,     -- the RUT; for every other type an opaque reference 'P-<n>'
+  rut                     text,              -- 12 digits, only when tipo_doc = 'RUT'
+  denominacion            text not null,
+  denominacion_norm       text not null,
+  posible_persona_fisica  integer not null,
+  localidad               text,
+  departamento            text,
+  estado                  text,              -- ACTIVO | EN INGRESO | BAJA DGI | BAJA VOLUNTARIA
+  primary key (pais, tipo_doc, identificacion)
 ) without rowid;
-create index if not exists rupe_registro_rut on rupe_registro(rut);
+create unique index if not exists rupe_registro_rut on rupe_registro(rut);
+create index if not exists rupe_registro_nombre on rupe_registro(denominacion_norm);
+
+-- Every register file ever loaded; the last one is what rupe_registro holds.
+create table if not exists rupe_archivos (
+  id           integer primary key,
+  archivo      text not null,
+  mes          text,                         -- yyyy-mm, from the file name
+  source_url   text,
+  descargado   text,                         -- ISO date of the download
+  sha256       text not null,
+  bytes        integer not null,
+  filas        integer not null,
+  cargado_en   text not null default (datetime('now'))
+);
 
 create virtual table if not exists publicaciones_fts using fts5(
   objeto, items, comprador, tokenize = 'unicode61 remove_diacritics 2'
@@ -202,7 +230,7 @@ create view v_adjudicaciones as
 select a.id as adjudicacion_id, a.publicacion_id, p.fecha_publicacion as fecha, p.anio, p.tipo_procedimiento, p.numero,
        p.inciso, p.unidad_ejecutora, p.inciso_norm, p.unidad_norm, p.estado, p.objeto,
        a.item_nro, a.descripcion, a.cod_articulo, a.cantidad, a.unidad, a.precio_unitario, a.monto_total as monto, a.moneda,
-       a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, p.cuadra,
+       a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
        coalesce(p.tipo_procedimiento like 'Venta/Arrendamiento%', 0) as es_venta,
        coalesce(abs(a.monto_total) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 7.5e7 when 'EUR' then 7.5e7 end, 0) as monto_dudoso,
        p.source_url
@@ -229,6 +257,14 @@ create view v_comprador_proveedor as
 select inciso_norm, inciso, proveedor_id, rut, proveedor, posible_persona_fisica, anio, moneda,
        count(distinct publicacion_id) as publicaciones, round(sum(monto), 2) as total, sum(monto_dudoso) as lineas_dudosas
 from v_adjudicaciones where es_venta = 0 group by inciso_norm, proveedor_id, anio, moneda;
+
+-- How much of what was awarded goes to RUTs of the register. Sales, money paid to the state (negative) and doubtful lines left out.
+drop view if exists v_cobertura_rupe;
+create view v_cobertura_rupe as
+select anio, moneda, count(distinct rut) as ruts, count(distinct case when en_rupe = 1 then rut end) as ruts_en_rupe,
+       round(sum(monto), 2) as total, round(sum(case when rut is not null then monto end), 2) as total_con_rut,
+       round(sum(case when en_rupe = 1 then monto end), 2) as total_en_rupe
+from v_adjudicaciones where es_venta = 0 and monto_dudoso = 0 and monto > 0 group by anio, moneda;
 
 drop view if exists v_publicaciones_estado;
 create view v_publicaciones_estado as

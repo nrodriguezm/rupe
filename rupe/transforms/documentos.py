@@ -14,7 +14,8 @@ TIPOS = {
 }
 # Documents of natural persons (GENERICO is undefined in the source: treated as one). Their number
 # is stored only in documentos_personales, which no query tool can read.
-PERSONALES = frozenset({"CI", "CI_EXTRANJERA", "PASAPORTE", "NIE", "GENERICO", "OTRO"})
+# EXTRANJERO: any foreign number of the register, which does not say whether it is a company's or a person's.
+PERSONALES = frozenset({"CI", "CI_EXTRANJERA", "PASAPORTE", "NIE", "GENERICO", "OTRO", "EXTRANJERO"})
 
 
 def rut_check_digit(first11: str) -> int | None:
@@ -37,6 +38,30 @@ def normalize_rut(value) -> str | None:
     if len(digits) == 11 and rut_valido("0" + digits):
         return "0" + digits
     return None
+
+
+def personal_reference(conn, tipo: str, numero: str) -> str:
+    """Store the number where no query tool can read it and return its opaque reference 'P-<n>'."""
+    conn.execute("insert or ignore into documentos_personales (tipo_doc, numero) values (?,?)", (tipo, numero))
+    return f"P-{conn.execute('select id from documentos_personales where tipo_doc=? and numero=?', (tipo, numero)).fetchone()[0]}"
+
+
+def ci_valida(numero: str) -> bool:
+    """Check digit of a Uruguayan identity card (6 to 8 digits, the last one is the check digit)."""
+    if not (numero.isdigit() and 6 <= len(numero) <= 8):
+        return False
+    digits = [int(c) for c in numero.zfill(8)]
+    return (10 - sum(a * b for a, b in zip(digits, (2, 9, 8, 7, 6, 3, 4))) % 10) % 10 == digits[7]
+
+
+def documento_registro(pais: str, numero: str) -> tuple[str, str]:
+    """Type and number of a register row, whose file prints only the number."""
+    numero = "".join(numero.split())
+    if norm(pais) not in ("URUGUAY", "UY"):
+        return "EXTRANJERO", numero
+    if rut := normalize_rut(numero):
+        return "RUT", rut
+    return ("CI" if ci_valida(numero) else "OTRO"), numero
 
 
 _DOC = re.compile(r"^\(?\s*(" + "|".join(sorted(

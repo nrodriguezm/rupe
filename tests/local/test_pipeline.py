@@ -5,6 +5,9 @@ from rupe import cli, db, settings
 from rupe.jobs import files, replay, suppliers
 
 
+HEADER = "pais_prov;identificacion_prov;denominacion_social_prov;domicilio_fiscal;localidad_prov;departamento_prov;estado_prov\n"
+
+
 def one(conn, sql, *params):
     return tuple(conn.execute(sql, params).fetchone())
 
@@ -53,17 +56,50 @@ def test_year_filter(tmp_path, raw):
 
 
 def test_register_csv(database, tmp_path):
-    path = tmp_path / "rupe.csv"
-    path.write_text("pais_prov;identificacion_prov;denominacion_social_prov;domicilio_fiscal;localidad_prov;departamento_prov;estado_prov\n"
-                    "UY;219999990016;FERRETERIA INVENTADA S.A.;RUTA 0 KM 1; LOCAL 3;PUEBLO;NINGUNO;ACTIVO\nXX;ABC 1;FAKE INC;;;;ACTIVO\n")
-    assert suppliers.load_register(database, path) == {"file": "rupe.csv", "rows": 2, "rows_rejected": 0}
+    assert one(database, "select en_rupe, rupe_estado from proveedores where rut is not null") == (None, None)      # no register yet
+    path = tmp_path / "rupe-noviembre-2026.csv"
+    path.write_text(HEADER + "URUGUAY;219999990016;Ferretería Inventada Sociedad Anónima;\"RUTA 0; KM 1\nLOCAL \"\"3\"\"\";PUEBLO;NINGUNO;ACTIVO\n"
+                    "URUGUAY;019999990013;OTRA INVENTADA SRL;;;;ACTIVO\nURUGUAY;19999990013;OTRA INVENTADA SRL;;;;BAJA DGI\nURUGUAY;99999999;PEREZ INEXISTENTE JUANA;CALLE 1;VILLA;NINGUNO;EN INGRESO\n"
+                    "URUGUAY;999999999;ALGUIEN RARO;;;;ACTIVO\nCHILE;AB 1;FAKE INC;;;;ACTIVO\nURUGUAY;corta\n\n", encoding="utf-8")
+    result = suppliers.load_register(database, path, "https://example.org/r.csv", "2027-01-01")
+    assert result == {"file": path.name, "month": "2026-11", "rows": 5, "rows_rejected": 1, "rows_merged": 1, "by_type": {"RUT": 2, "CI": 1, "OTRO": 1, "EXTRANJERO": 1}}
     suppliers.build(database)
-    assert one(database, "select rupe_estado, n_adjudicaciones, n_participaciones from proveedores where rut='219999990016'") == ("ACTIVO", 2, 2)
-    assert one(database, "select localidad, departamento from rupe_registro where rut is not null") == ("PUEBLO", "NINGUNO")
+    row = one(database, "select nombre, en_rupe, rupe_estado, n_adjudicaciones, n_participaciones, posible_persona_fisica from proveedores where rut='219999990016'")
+    assert row == ("Ferretería Inventada Sociedad Anónima", 1, "ACTIVO", 2, 2, 0)
+    assert one(database, "select n.nombre from proveedor_nombres n join proveedores p on p.id = n.proveedor_id where rut is not null") == ("FERRETERIA INVENTADA S A",)
+    assert one(database, "select localidad, departamento from rupe_registro where rut='219999990016'") == ("PUEBLO", "NINGUNO")
+    assert one(database, "select count(*), estado from rupe_registro where rut='019999990013'") == (1, "ACTIVO")
+    assert one(database, "select mes, source_url, descargado, filas, length(sha256) from rupe_archivos") == ("2026-11", "https://example.org/r.csv", "2027-01-01", 5, 64)
+    assert one(database, "select ruts, ruts_en_rupe, total_con_rut = total_en_rupe from v_cobertura_rupe where anio=2026") == (1, 1, 1)
+    assert suppliers.load_register(database, path)["rows"] == 5      # loading again replaces
     bad = tmp_path / "bad.csv"
     bad.write_text("pais;rut\nUY;1\n")
     with pytest.raises(SystemExit, match="unexpected columns"):
         suppliers.load_register(database, bad)
+
+
+def test_register_individuals_are_kept_apart(database, tmp_path):
+    path = tmp_path / "r.csv"
+    path.write_text(HEADER + "URUGUAY;99999999;PEREZ INEXISTENTE JUANA;CALLE 1;VILLA;NINGUNO;ACTIVO\nCHILE;12.345.678-9;ROJAS FICTICIO ANA;;;;ACTIVO\n")
+    suppliers.load_register(database, path)
+    suppliers.build(database)
+    rows = [tuple(r) for r in database.execute("select tipo_doc, rut, localidad, posible_persona_fisica from rupe_registro order by tipo_doc")]
+    assert rows == [("CI", None, None, 1), ("EXTRANJERO", None, "", 1)]
+    dump = "".join(str(tuple(r)) for r in database.execute("select * from rupe_registro"))
+    assert "99999999" not in dump and "12.345.678-9" not in dump
+    assert one(database, "select count(*) from documentos_personales where numero in ('99999999', '12.345.678-9')") == (2,)
+    assert one(database, "select en_rupe from proveedores where rut='219999990016'") == (0,)     # an award RUT absent from the register
+
+
+def test_old_database_is_migrated(tmp_path):
+    import sqlite3
+    old = sqlite3.connect(tmp_path / "old.db")
+    old.executescript("create table rupe_registro (pais text, identificacion text not null, rut text, primary key (pais, identificacion)) without rowid;"
+                      "create table proveedores (id integer primary key, tipo_doc text, doc text, rut text, nombre_norm text);")
+    old.close()
+    conn = db.connect(tmp_path / "old.db")
+    assert one(conn, "select count(*) from pragma_table_info('rupe_registro') where name = 'tipo_doc'") == (1,)
+    assert one(conn, "select count(*) from pragma_table_info('proveedores') where name = 'en_rupe'") == (1,)
 
 
 def test_files_index(database, raw):
