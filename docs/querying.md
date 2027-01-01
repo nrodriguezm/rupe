@@ -109,6 +109,9 @@ What is missing from the amounts is foreign companies (ANCAP buys its crude oil 
 
 ## Examples
 
+Do not join `compras` or `compras_fts` straight to `v_adjudicaciones`: the whole view is built first, 8 seconds and more temporary space than the container has. Pick the ids,
+then `where publicacion_id in (select id from h)`, with `h` a `materialized` CTE: 40 ms.
+
 ```bash
 rupe sql "select proveedor, rut, publicaciones, total_sin_impuestos from v_comprador_proveedor
           where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and posible_persona_fisica = 0

@@ -112,9 +112,9 @@ For observed spending, payments or sanctions in resoluciones: `select grupo, mon
 
 **3. ¿En qué quedó la licitación P183924 de la IMM?** `params` `["P183924"]`:
 ```sql
+with c as materialized (select id, fecha, estado, numero, objeto, source_url from compras where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and numero like ? || '/%')
 select c.id as publicacion_id, c.fecha, c.estado, c.numero, c.objeto, a.proveedor, a.rut, a.moneda, round(sum(a.monto_sin_impuestos)) as total, sum(a.monto_dudoso) as lineas_dudosas, max(a.es_venta) as es_venta, c.source_url
-from compras c left join v_adjudicaciones a on a.publicacion_id = c.id
-where c.inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and c.unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and c.numero like ? || '/%' group by c.id, a.proveedor_id, a.moneda
+from c left join (select * from v_adjudicaciones where publicacion_id in (select id from c)) a on a.publicacion_id = c.id group by c.id, a.proveedor_id, a.moneda
 ```
 Only the call is here. The award is in resoluciones: `select numero, fecha, resultado, actor_ranking, monto, moneda, source_url from v_actos where licitacion = 'P183924' order by fecha`.
 
@@ -127,13 +127,12 @@ from v_adjudicaciones where es_venta = 0 and moneda in ('UYU', 'USD') group by a
 
 **5. Compras de ambulancias en 2025.** `params` `["ambulancia* OR \"traslado de pacientes\""]`:
 ```sql
-with h as materialized (select c.id, c.fecha, c.inciso, substr(coalesce(c.objeto, c.articulos), 1, 200) as que, c.source_url
-  from compras_fts join compras c on c.pid = compras_fts.rowid where compras_fts match ? and c.anio = 2025 and c.estado like 'adjudicada%')
-select h.id as publicacion_id, h.fecha, h.inciso, h.que, a.moneda, round(sum(a.monto_sin_impuestos)) as total, count(*) over () as filas, h.source_url
-from h cross join v_adjudicaciones a on a.publicacion_id = h.id and a.es_venta = 0 and a.monto_dudoso = 0
-group by h.id, a.moneda order by row_number() over (partition by a.moneda order by sum(a.monto_sin_impuestos) desc) limit 12
+with h as materialized (select c.id from compras_fts join compras c on c.pid = compras_fts.rowid where compras_fts match ? and c.anio = 2025 and c.estado like 'adjudicada%')
+select publicacion_id, fecha, inciso, substr(coalesce(objeto, group_concat(distinct descripcion)), 1, 200) as que, moneda, round(sum(monto_sin_impuestos)) as total, count(*) over () as filas, source_url
+from v_adjudicaciones where publicacion_id in (select id from h) and es_venta = 0 and monto_dudoso = 0
+group by publicacion_id, moneda order by row_number() over (partition by moneda order by sum(monto_sin_impuestos) desc) limit 12
 ```
-The largest of each currency come first. Keep `materialized` and `cross join`: a plain join times out. The total is of the whole purchase, other things included.
+The largest of each currency come first. **Never join `compras` or `compras_fts` straight to `v_adjudicaciones`**: it times out or fills the disk. Pick the ids first and use `publicacion_id in (select id from h)`, as here and in example 3. The total is of the whole purchase, other things included.
 
 **6. ¿Está la empresa X en el RUPE?** By RUT, or by name with `denominacion_norm like '%DUCELIT%'`:
 ```sql

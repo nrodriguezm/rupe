@@ -246,7 +246,7 @@
    "title": "Purchases on a subject",
    "question": "¿Qué compras de ambulancias o traslado de pacientes hubo en 2025?",
    "recipe": {
-    "sql": "with h as materialized (select c.id, c.fecha, c.inciso, substr(coalesce(c.objeto, c.articulos), 1, 200) as que, c.source_url from compras_fts join compras c on c.pid = compras_fts.rowid where compras_fts match 'ambulancia* OR \"traslado de pacientes\"' and c.anio = 2025 and c.estado like 'adjudicada%') select h.id as publicacion_id, h.fecha, h.inciso, h.que, a.moneda, round(sum(a.monto_sin_impuestos)) as total, h.source_url from h cross join v_adjudicaciones a on a.publicacion_id = h.id and a.es_venta = 0 and a.monto_dudoso = 0 group by h.id, a.moneda order by total desc limit 100"
+    "sql": "with h as materialized (select c.id from compras_fts join compras c on c.pid = compras_fts.rowid where compras_fts match 'ambulancia* OR \"traslado de pacientes\"' and c.anio = 2025 and c.estado like 'adjudicada%') select publicacion_id, fecha, inciso, substr(coalesce(objeto, group_concat(distinct descripcion)), 1, 200) as que, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where publicacion_id in (select id from h) and es_venta = 0 and monto_dudoso = 0 group by publicacion_id, moneda order by total desc limit 100"
    },
    "min_cited": 3
   },
@@ -544,7 +544,7 @@
    "title": "The same award in both sources",
    "question": "¿Coinciden el monto publicado en Compras Estatales y el de la resolución para la licitación P176579 de la Intendencia de Montevideo?",
    "recipe": {
-    "sql": "select c.id as publicacion_id, c.fecha, c.estado, c.numero, a.proveedor, a.rut, a.moneda, round(sum(a.monto_sin_impuestos), 2) as sin_impuestos, round(sum(a.monto_con_impuestos), 2) as con_impuestos, c.source_url from compras c left join v_adjudicaciones a on a.publicacion_id = c.id where c.inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and c.unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and c.numero like 'P176579/%' group by c.id, a.proveedor_id, a.moneda"
+    "sql": "with c as materialized (select id, fecha, estado, numero, source_url from compras where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and numero like 'P176579/%') select c.id as publicacion_id, c.fecha, c.estado, c.numero, a.proveedor, a.rut, a.moneda, round(sum(a.monto_sin_impuestos), 2) as sin_impuestos, round(sum(a.monto_con_impuestos), 2) as con_impuestos, c.source_url from c left join (select * from v_adjudicaciones where publicacion_id in (select id from c)) a on a.publicacion_id = c.id group by c.id, a.proveedor_id, a.moneda"
    },
    "recipe_resoluciones": {
     "tool": "sql_query",
