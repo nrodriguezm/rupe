@@ -37,7 +37,8 @@ _FUENTES = """
                       group_concat(distinct proveedor_id order by proveedor_id) as quien from ocds_adjudicaciones group by 1)
     select p.id, case
         when p.clase = 'llamado' then 'archivo'
-        when p.paginas_items > p.paginas_capturadas and coalesce(f.n, 0) > coalesce(h.n, 0) then 'archivo'
+        when p.paginas_items > p.paginas_capturadas and coalesce(f.n, 0) > coalesce(h.n, 0)
+          and (p.estado like 'adjudicada%') = (r.estado = 'adjudicada') then 'archivo'
         when a.generado > p.capturado and ((p.estado like 'adjudicada%') <> (r.estado = 'adjudicada') or r.estado = 'adjudicada' and (
           coalesce(f.n, 0) <> coalesce(h.n, 0) or abs(coalesce(f.t, 0) - coalesce(h.t, 0)) > 1 or f.quien is not h.quien)) then 'archivo'
         else 'pagina' end as lineas,
@@ -84,12 +85,12 @@ _ARCHIVOS = f"""
 
 # Descriptions to search and to show in place of a missing object.
 _ARTICULOS = """
-    create temp table textos as select publicacion_id as id, group_concat(descripcion, char(10)) as items from (
+    create temp table textos as select publicacion_id as id, group_concat(descripcion, char(10) order by orden) as items from (
       select x.publicacion_id, x.descripcion, min(x.orden) as orden from (
         select publicacion_id, orden, descripcion from ocds_adjudicaciones
         union all select i.publicacion_id, i.orden, i.descripcion from ocds_items_llamado i
           where not exists (select 1 from ocds_resultados r where r.publicacion_id = i.publicacion_id and r.n_items > 0)) x
-      join compras c on c.id = x.publicacion_id and 'archivo' in (c.fuente, c.fuente_lineas) where x.descripcion is not null group by 1, 2 order by 1, 3) group by 1"""
+      join compras c on c.id = x.publicacion_id and 'archivo' in (c.fuente, c.fuente_lineas) where x.descripcion is not null group by 1, 2) group by 1"""
 
 
 def build(conn) -> dict:

@@ -48,7 +48,7 @@ def build(conn) -> dict:
          for k, v in names.items()])
     conn.execute("""
         with a as (select a.proveedor_id as k, count(distinct a.publicacion_id) as n, min(c.fecha) as d0, max(c.fecha) as d1
-                   from v_lineas a join compras c on c.id = a.publicacion_id group by 1),
+                   from v_lineas a join compras c on c.id = a.publicacion_id where c.estado like 'adjudicada%' group by 1),
              b as (select t.proveedor_id as k, count(*) as n, min(p.fecha_publicacion) as d0, max(p.fecha_publicacion) as d1
                    from participantes t join publicaciones p on p.id = t.publicacion_id group by 1)
         update proveedores set

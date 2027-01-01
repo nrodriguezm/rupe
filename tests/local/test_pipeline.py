@@ -146,7 +146,8 @@ def test_company_name_key(names, key):
     ("CLUB ATLETICO FICTICIO", True), ("CAMARA INMOBILIARIA FICTICIA", True), ("CAJA NOTARIAL FICTICIA", True),
     ("PEREZ INEXISTENTE JUANA", False), ("PEREZ INEXISTENTE JUANA Y OTROS", False), ("SUCESION DE PEREZ INEXISTENTE", False),
     ("CAMARA INEXISTENTE JUANA", False), ("PEREZ IGLESIA JUANA", False), ("CAJA PEREZ JUANA", False), ("PEREZ INEXISTENTE JUAN URUGUAY", False),
-    ("CIA PEREZ JUANA", False), ("PEREZ INEXISTENTE JUAN BAUTISTA", False), ("PEREZ MERCADO JUANA", False), ("CRUZ INEXISTENTE JUANA", False), ("PEREZ INEXISTENTE URUGUAYA", False), ("PEREZ INEXISTENTE R0SARI0", False), ("PEREZ", False), ("", False)])
+    ("CIA PEREZ JUANA", False), ("PEREZ INEXISTENTE JUAN BAUTISTA", False), ("PEREZ MERCADO JUANA", False), ("CRUZ INEXISTENTE JUANA", False), ("SÁ INEXISTENTE JUANA", False), ("DE SA INEXISTENTE JUANA", False), ("INEXISTENTE A. G.", False),
+    ("PEREZ CIA", False), ("S A FICTICIA DEL SUR", True), ("SA INEXISTENTE SRL", True), ("PEREZ INEXISTENTE URUGUAYA", False), ("PEREZ INEXISTENTE R0SARI0", False), ("PEREZ", False), ("", False)])
 def test_organisations_by_name(nombre, organizacion):
     assert es_organizacion(nombre) is organizacion
 

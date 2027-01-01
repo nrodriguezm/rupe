@@ -64,11 +64,11 @@ month. **Companies and organisations only**: no C.I. rows, no foreign numbers, n
 
 Who stays is decided by the name (`es_organizacion` in `rupe/transforms/documentos.py`), and a name that says nothing is a person. A row is kept when its name has:
 
-- a legal form (`SA`, `SAS`, `SRL`, `SC`, `Y CIA`, `SUCURSAL`, ...), after the steps below, so that `S.A.` counts; or
+- a legal form (`SA`, `SAS`, `SRL`, `SC`, `Y CIA`, `SUCURSAL`, ...; not `CIA` alone, nor the ones that could be two initials, like `SL`), after the steps below, so that `S.A.` counts; or
 - a word of organisations (`COOPERATIVA`, `ASOCIACION`, `CLUB`, `FUNDACION`, `INTENDENCIA`, `VIVIENDA`, `EDIFICIO`, ...).
 
 Words that are also surnames or given names here do not count alone: `CAMARA`, `IGLESIA`, `CAJA`, `BANCO`, `URUGUAY`, `MERCADO`, `BAUTISTA`. Of the 107,458 right RUTs of November 2026,
-38,393 stay and 69,065 are left out. Samples of 50 of each were read: no person among the kept, no organisation among the dropped. The cost is a few hundred real organisations with
+38,386 stay and 69,072 are left out. Samples of 50 of each were read: no person among the kept, no organisation among the dropped. The cost is a few hundred real organisations with
 nothing in the name to tell (`AGAPE`, `MANOS DEL URUGUAY`); look for those with the query tools. The rule is by name, so a stray person is possible.
 
 - `nombre`: the register's name, as printed there. `estado`: `ACTIVO`, `EN INGRESO`, `BAJA DGI`, `BAJA VOLUNTARIA`.

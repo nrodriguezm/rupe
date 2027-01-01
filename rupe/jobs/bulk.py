@@ -66,6 +66,8 @@ def read_call(release: dict, year: int, member: str) -> tuple[dict, list[dict]]:
 def read_outcome(release: dict, year: int, member: str) -> tuple[dict, list[dict]]:
     """Lines carry tipo_doc, doc and nombre of their supplier."""
     lines, awards = [], release.get("awards") or []
+    # cancelled and rejected awards may still carry their lines, and short lists (pending) do, as on the pages; never next to active ones
+    awards = [a for a in awards if a.get("status") == "active" and (a.get("value") or a.get("items"))] or awards
     for award in awards:
         suppliers = award.get("suppliers") or [{}]
         if len(suppliers) > 1:
@@ -78,7 +80,6 @@ def read_outcome(release: dict, year: int, member: str) -> tuple[dict, list[dict
             lines.append(line | {"tipo_doc": tipo, "doc": doc, "nombre": clean(suppliers[0].get("name")) or None, "precio_unitario": price,
                                  "monto_sin_impuestos": total, "moneda": value.get("currency") or None})
     values = [a["value"] for a in awards if a.get("value")]
-    # cancelled and rejected awards may still carry their lines, and short lists (pending) do, as on the pages
     won = any(a.get("status") == "active" and (a.get("value") or a.get("items")) for a in awards)
     return _common(release, year, member) | {
         "estado": "adjudicada" if won else "sin_adjudicacion",

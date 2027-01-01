@@ -290,6 +290,22 @@ def test_cancelled_awards_that_keep_their_lines_are_not_awards(both, tmp_path):
     assert len(call_tool("rupe_get_publication", {"publicacion_id": "800050"})["awards"]) == 1
 
 
+def test_only_active_lines_count_when_an_outcome_mixes_them(both, tmp_path):
+    release = award("800051", (FERRETERIA, [line(1, "CLAVO IMAGINARIO", 1.0, 5.0)]), (PERSONA, [line(2, "CLAVO IMAGINARIO", 1.0, 9.0)]))
+    release["awards"][1]["status"] = "cancelled"
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [release]))
+    suppliers.build(both)
+    assert rows(both, "select sum(monto_sin_impuestos) from v_adjudicaciones where publicacion_id = '800051'") == [(5.0,)]
+
+
+def test_an_older_file_does_not_change_the_outcome_of_an_incomplete_page(both, tmp_path):
+    lines = [line(k, "TORNILLO FICTICIO", 1.0, 2.0) for k in range(1, 9)]
+    bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [award("i900003", (FERRETERIA, lines))]))
+    set_page(both, "i900003", paginas_items=2, estado="sin_efecto", capturado="2026-04-01T00:00:00Z")
+    suppliers.build(both)
+    assert rows(both, "select estado, fuente_lineas from compras where id = 'i900003'") == [("sin_efecto", "pagina")]
+
+
 def test_a_newer_file_replaces_the_totals_and_sees_a_change_of_supplier(both, tmp_path):
     set_page(both, "i900003", capturado="2024-08-01T00:00:00Z")
     bulk.load(both, make_zip(tmp_path / "ocds-2024.zip", [cancelled("i900003")]))

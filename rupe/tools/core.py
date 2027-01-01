@@ -424,8 +424,8 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
                               f"{_TOTALS} from v_adjudicaciones where {full} group by proveedor_id, moneda", params2)
         # one ranking per currency; individuals are one line
         top, people = [], {}
-        shared = dict(conn.execute("select moneda, count(distinct publicacion_id) from v_adjudicaciones "       # one may have several individuals
-                                   f"where {full} and posible_persona_fisica = 1 group by 1", params2).fetchall())
+        shared = {r["moneda"]: r["n"] for r in _rows(conn, "select moneda, count(distinct publicacion_id) n from v_adjudicaciones "       # one may have several individuals
+                                   f"where {full} and posible_persona_fisica = 1 group by 1", params2)}
         for row in ranking:
             if row.pop("posible_persona_fisica"):
                 group = people.setdefault(row["moneda"], {"proveedor": "(personas físicas)", "moneda": row["moneda"], "proveedores": 0,
@@ -514,8 +514,9 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
         pub["attachments"] = _rows(conn, "select tipo, nombre, tamano, 'https://www.comprasestatales.gub.uy' || url as url from adjuntos "
                                          "where publicacion_id = ?", (pid,))
         if not pub["attachments"] or pub["fuente_lineas"] == "archivo":
-            pub["attachments"] += _rows(conn, "select 'resolucion' as tipo, documento_url as url from ocds_resultados "
-                                             "where publicacion_id = ? and documento_url is not null", (pid,))
+            known = {a["url"] for a in pub["attachments"]}
+            pub["attachments"] += [a for a in _rows(conn, "select 'resolucion' as tipo, documento_url as url from ocds_resultados "
+                                             "where publicacion_id = ? and documento_url is not null", (pid,)) if a["url"] not in known]
         return pub
     finally:
         conn.close()

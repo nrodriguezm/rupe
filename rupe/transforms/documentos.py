@@ -132,8 +132,9 @@ def _tokens(nombre: str) -> list[str]:
     return text.split()
 
 
-# Forms that are nobody's surname; 'SA' also counts inside a name ('X SA EN LIQUIDACION').
-_FORMAS = _LEGAL - {"CIA"} | {"COLECTIVA", "COMANDITA", "GIE", "SUCURSAL"}
+# Left out: CIA, a surname too, and the ones that are as likely two initials. 'SA' counts inside a name ('X SA EN LIQUIDACION'), but
+# not as its first word, where it is the surname, unless written 'S A'.
+_FORMAS = _LEGAL - {"CIA", "AG", "BV", "NV", "SL", "SPA"} | {"COLECTIVA", "COMANDITA", "GIE", "SUCURSAL"}
 # Also surnames or given names in the register: on their own they prove nothing.
 _AMBIGUAS = frozenset("CAMARA IGLESIA CAJA BANCO URUGUAY CORREO JUNTA CONGRESO".split())
 _MAS_ORG = frozenset("""
@@ -149,8 +150,8 @@ _SEGURAS = (_ORG | _MAS_ORG) - _AMBIGUAS
 def es_organizacion(nombre: str) -> bool:
     """True only when the name says so: a legal form or a word of organisations. For what leaves this database. The
     opposite default of `posible_persona_fisica`: a name that says nothing ('PEREZ INEXISTENTE JUANA') is a person."""
-    key = nombre_clave(nombre)
-    return any(w in _FORMAS or w in _SEGURAS for w in key.split()) or bool(re.search(r"\bY CIA\b|\bCIA$|^CRUZ ROJA\b", key))
+    key = nombre_clave(re.sub(r"^\W*(?:(?:DE|DA) )?S[AÁ] ", "", nombre or "", flags=re.I))
+    return any(w in _FORMAS or w in _SEGURAS for w in key.split()) or bool(re.search(r"\bY CIA\b|^CRUZ ROJA\b", key))
 
 
 def posible_persona_fisica(tipo_doc: str, nombre: str) -> int:
