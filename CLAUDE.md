@@ -29,7 +29,7 @@ Guidance for agents working in this repo. [README.md](README.md) has the command
 ## Deployment
 
 `docs/deploy-spider1.md`. On that machine the work directory is `~/rupe`; `~/.openclaw/workspace/rupe` is a read-only source of raw files.
-After a change to the tables or to the rule for persons: `rupe suppliers`, then `rupe publish`, then `up -d rupe-mcp`.
+After a change to the tables or to the rule for persons: build the image, `rupe suppliers`, `rupe export-ruts`, `rupe publish`, and `up -d rupe-mcp`.
 
 ## Legacy
 

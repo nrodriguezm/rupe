@@ -12,6 +12,7 @@ import sqlite3
 import threading
 import time
 from functools import lru_cache
+from urllib.parse import unquote
 
 from rupe.transforms.documentos import ci_valida
 
@@ -23,6 +24,7 @@ _CI_DOTTED_DV = re.compile(r"(?<!\d)(?<!\d[.,])(?:\d\.\d{3}\.\d{3}|\d{2,3}\.\d{3
 _NUMBER = re.compile(r"(?<![\d.,/])\d(?:[.\s]?\d){5,7}(?:\s?[-–/]\s?\d)?(?![\d/]|[.,]\d)")
 _CI_DASHED = re.compile(r"(?<![\d/])(?<!\d[.,])\d{6,7}\s?[-–]\s?\d(?![\d/-])")
 _IN_ADDRESS = re.compile(r"(?<!\d)\d(?:[._\s-]?\d){5,7}(?!\d)")       # no label and no dots: only with the right check digit
+_CI_IN_FILE_NAME = re.compile(r"(?<![^\W\d_])(c\.?i\.?|c[eé]d(?:ula)?)([\s._-]{1,3})\d(?:[._\s-]?\d){5,7}(?!\d)", re.I)        # ci_1234567.pdf
 _TTL_SECONDS = 600
 _lock = threading.Lock()
 _known: dict = {"at": 0.0, "path": None, "digits": frozenset()}
@@ -71,7 +73,11 @@ def mask_address(text: str, known: frozenset = frozenset()) -> str:
         d = re.sub(r"\D", "", m[0])
         return MASK if d in known and (len(d) == 8 or not m[0].isdigit()) or re.search(r"[.\s]", m[0]) and d in _bodies(known) else m[0]
 
-    return _IN_ADDRESS.sub(one, mask_text(text))
+    def mask(t):
+        return _IN_ADDRESS.sub(one, _CI_IN_FILE_NAME.sub(rf"\1\2{MASK}", mask_text(t)))
+
+    plain = unquote(text)               # in 'CI%201234567' the 20 is a space
+    return mask(text) if plain == text or mask(plain) == plain else mask(plain)
 
 
 def mask_text(text: str, known: frozenset = frozenset()) -> str:

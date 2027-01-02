@@ -32,7 +32,7 @@ An award can be in both sources: **never add amounts of one to the other.** Give
   - `v_actor_actos`, acts of a company: `actor_id, actor_rut, actor_nombre, actor_tipo` (`empresa`, `organizacion`, `organismo_publico`, `persona_fisica`), `posible_persona_fisica, grupo` (`compras`, `gasto_observado`, `pagos`, `sanciones` ...), `tipo_acto, resultado, etapa, monto, moneda, fecha, anio, numero, licitacion, resumen, source_url`. No `motivo`.
   - `v_actos`, one row per act: `numero, fecha, anio, tipo_acto, etapa, resultado, motivo, licitacion, actor_nombre, actor_rut, actor_ranking, beneficiario_rut, monto, moneda, resumen, source_url`.
   - `v_adjudicaciones` there has `empresa, rut, licitacion, numero, fecha, monto, moneda, source_url`: no `actor_rut`.
-- **The IMM as a buyer here**: `inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO'`. For IMM totals and rankings always use SQL with both filters. The first alone, `rupe_buyer_awards` and `buyer` take in the Junta Departamental too (1 % of the money): only if you say so.
+- **The IMM as a buyer here**: `inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO'`. IMM totals and rankings: always SQL with both filters. The first alone, `rupe_buyer_awards` and `buyer` take in the Junta Departamental too (1 % of the money).
 - **Tender number**: `licitacion = 'P183924'` there is `numero = 'P183924/2026'` here: search `numero like 'P183924/%'` with the IMM filter. P = licitación pública, A = abreviada, D = compra directa, E = excepción. Three of four have no `numero` here.
 - `numero_resolucion` of `rupe_get_publication` is not a number of resoluciones: do not cite or search it there.
 
@@ -40,7 +40,7 @@ An award can be in both sources: **never add amounts of one to the other.** Give
 
 - **2022, 2024 and 2025: complete** (ARCE's yearly files, plus captured pages from 2024).
 - **"2023: sin resultados del 10 al 31 de octubre"**: copy that phrase, no other words for the dates. ARCE's file lacks some 6,000 awards: its totals are a minimum. Never write "2022 a 2025 completos".
-- **2026: partial, up to 13 April 2026**, from pages only: purchases that had a published call. Direct purchases without a call and extensions are missing: most of the money. Awards stop before calls: 28 March for the IMM; `coverage.ultimo_resultado_del_comprador` in the tools gives it by buyer.
+- **2026: partial, up to 13 April 2026**, from pages only: purchases that had a published call. Direct purchases without a call and extensions are missing: most of the money. Awards stop before calls: 28 March for the IMM (later ones: resoluciones); `coverage.ultimo_resultado_del_comprador` in the tools gives it by buyer.
 - Before 2022: no awards, only some calls.
 - **Rule:** an answer with a total, a ranking, a comparison or "no encontré" says which years it covers. If it touches 2026, it says "2026 es parcial: solo compras con llamado publicado, hasta el 13 de abril". Never compare 2026 with another year: no percentage, and no cut to the same months either.
 - `clase = 'llamado'` is a call with no outcome **in this database**. Say "no consta el resultado", never "no se adjudicó". For the IMM, look for the award in resoluciones.

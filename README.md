@@ -35,7 +35,9 @@ Run `rupe publish` again after every load. `rupe mcp` without `--http` is a stdi
 | `RUPE_MCP_MAX_RESULT_CHARS` | 200,000 over HTTP | longest result; the deployment sets 60,000 |
 | `RUPE_MASK_CI` | off | `1` masks C.I. numbers over stdio too |
 | `RUPE_SQL_TIMEOUT` | `10` | seconds for a query |
-| `RUPE_COLLECT_DIR`, `RUPE_REQUEST_DELAY`, `RUPE_SITE` | | of the collector: [docs/plan.md](docs/plan.md) |
+| `RUPE_COLLECT_DIR` | `<data>/raw` | where the collector writes its pages |
+| `RUPE_REQUEST_DELAY` | see `rupe collect --help` | seconds between its requests |
+| `RUPE_SITE` | the site of ARCE | its address, for tests |
 
 ## Tests
 

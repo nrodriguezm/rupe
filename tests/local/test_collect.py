@@ -363,6 +363,32 @@ def test_a_page_of_lines_that_failed_is_asked_for_again_but_not_for_ever(setup, 
     assert site.log.count(MORE.format(4)) == 3
 
 
+def test_pages_that_the_first_one_does_not_link(setup, site, database, tmp_path):
+    """The links are a window: page 3 is only on page 2."""
+    _many_lines(site)
+    first, second = LINKS.split("|")
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", pagination=first)
+    good, site.pages[MORE.format(3)] = site.pages[MORE.format(3)], b"<html><body>nothing</body></html>"
+    assert setup("--steps", "new") == 0 and _captured(database)[1] == 2
+    site.pages[MORE.format(3)] = good
+    assert setup("--steps", "lines") == 0 and _captured(database)[1] == 3
+    for path in (tmp_path / "collected").rglob("900011-*.html"):
+        os.utime(path, (datetime(2026, 4, 18, 12, tzinfo=UTC).timestamp(),) * 2)
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "19/12/2030 10:00"))
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", total="$ 9.999,00", pagination=first)
+    next((tmp_path / "collected/items").rglob("900011-p3-*.html")).unlink()          # lost: an unchanged page is stored again
+    setup.moment["now"] = NOW + timedelta(days=1)
+    assert setup("--steps", "new") == 0 and _captured(database)[1] == 3
+    # gone from the site: not asked for again
+    database.execute("update publicaciones set paginas_items = 4 where id = '900011'")
+    database.commit()
+    site.pages[MORE.format(3)] = (404, {}, b"")
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", total="$ 9.998,00", pagination=first)
+    assert setup("--steps", "lines") == 0
+    asked = len(site.log)
+    assert setup("--steps", "lines") == 0 and not [p for p in site.log[asked:] if "900011" in p]
+
+
 def test_missing_lines_of_old_captures_and_extensions(setup, site, database, tmp_path):
     database.execute("update publicaciones set paginas_items = 2 where id = '900001'")
     database.execute("insert into relaciones (publicacion_id, tipo, relacionada_id) values ('900001', 'ampliacion', '900077')")

@@ -95,7 +95,7 @@ class Collector:
 
     def missing_lines(self) -> list[tuple[str, int]]:
         """Publications stored with only some of their pages of lines, and how many pages are missing."""
-        mine = {r[0]: r for r in self.state.execute("select id, sum(estado = 'ok') as ok, max(estado = 'ausente' or relecturas >= ?) as given_up from paginas "
+        mine = {r[0]: r for r in self.state.execute("select id, sum(estado = 'ok') as ok, max(estado = 'ausente' or estado = 'ilegible' and relecturas >= ?) as given_up from paginas "
                                                     "where tipo = 'items' group by id", (MAX_UNREADABLE,))}
         return [(r["id"], r["n"]) for r in self.db.execute("select id, paginas_items, paginas_items - paginas_capturadas as n from publicaciones where n > 0")
                 if not (own := mine.get(r["id"])) or not own["given_up"] and own["ok"] < r["paginas_items"] - 1]
@@ -218,6 +218,8 @@ class Collector:
                         os.utime(self.root / row["path"])
                     else:
                         done["path"] = self._save(tipo, id_, pagina, sha, r.body, now)
+                if tipo == "items":
+                    done["relecturas"] = 0
                 if tipo == "detalle":
                     still_open = row["motivo"] == "abierta" and done["clase"] == "llamado"
                     done["relecturas"] = row["relecturas"] + 1 if still_open else row["relecturas"]
@@ -225,8 +227,11 @@ class Collector:
         if tipo != "ampliacion" and done["estado"] == "ok":
             # the numbered links are a window: the last pages only appear on the later ones
             for n in range(2 if tipo == "detalle" else pagina + 1, pages + 1):
-                have = self.state.execute("select estado from paginas where tipo = 'items' and id = ? and pagina = ?", (id_, n)).fetchone()
-                if not have or (tipo == "detalle" and ("sha256" in done or have["estado"] == "ilegible")):
+                if not self.state.execute("select 1 from paginas where tipo = 'items' and id = ? and pagina = ?", (id_, n)).fetchone():
+                    state.want(self.state, "items", id_, "lineas", n)
+            if tipo == "detalle":            # those already known, also the ones that this page does not link: all if it changed, else the ones that failed
+                known = self.state.execute("select pagina from paginas where tipo = 'items' and id = ? and (? or estado = 'ilegible')", (id_, "sha256" in done)).fetchall()
+                for (n,) in known:
                     state.want(self.state, "items", id_, "lineas", n)
         columns = ", ".join(f"{k} = ?" for k in done)
         self.state.execute(f"update paginas set {columns} where tipo = ? and id = ? and pagina = ?", [*done.values(), tipo, id_, pagina])
