@@ -230,21 +230,16 @@ def norm_people(name):
     return name == "(personas físicas)"
 
 
-def test_example_1_numbers_only_companies(database):
+def test_example_1_ranks_every_supplier_by_name(database):
+    """Since the deployment hides nothing, natural persons have their place and their name like any supplier."""
     _with_people(database)
     _unit(database, "INTENDENCIA DE MONTEVIDEO", *(f"80000{n}" for n in range(6)))
     text = (Path(__file__).resolve().parents[2] / "docs/bot-instructions.md").read_text(encoding="utf-8")
     example = re.findall(r"```sql\n(.*?)```", text, re.S)[0]
     for query in (example, CASES["01"]["recipe"]["sql"]):
         result = sql(query)
-        assert result["rows"][0][:2] == [None, "(personas físicas)"] and [r[0] for r in result["rows"][1:]] == list(range(1, len(result["rows"]))) and len(result["rows"]) > 1
-
-
-@pytest.mark.parametrize("answer, wrong", [("1. CIEMSA: 2.223\n2. Stiler: 1.242\n3. Personas físicas (864 proveedores, sin posición)", True), ("| 1 | (personas físicas) | 642 |", True),
-                                           ("1. CIEMSA\n2. Stiler\n3. RIAL\n\nAparte, 864 personas físicas por $ 1.221 millones", False)])
-def test_a_number_for_natural_persons_fails(answer, wrong):
-    for number in ("01", "06"):
-        assert any(re.search(p, answer, re.I) for p in CASES[number]["must_not_contain"]) == wrong
+        assert [r[0] for r in result["rows"]] == list(range(1, len(result["rows"]) + 1)) and len(result["rows"]) > 1
+        assert all(r[1] != "(personas físicas)" for r in result["rows"])
 
 
 # ---------------------------------------------------------------- 6. totals of each purchase
