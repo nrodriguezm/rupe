@@ -98,7 +98,7 @@ Also:
 - `original_id`: the purchase that this one extends. Already in the totals.
 - `objeto`, `numero` and `tipo_procedimiento` are null for purchases without a call: name those by `rubro_principal` (of the tools, no column), not by the first of `articulos`. A count by procedure says how many have none.
 - ANTEL: about 2,200 awards have no supplier or lines (`n_items = 0`): only in `compras.monto_total_con_impuestos`, by `moneda`.
-- **Natural persons** (`posible_persona_fisica = 1`): write the names and RUTs returned; tools say what they withhold. In a ranking, by name if `top_suppliers_by_currency` has them; else one row "(personas físicas)" apart, no number, as in example 1.
+- **Natural persons** (`posible_persona_fisica = 1`): write the names and RUTs returned; tools say what they withhold. In a ranking, by name like any supplier, tagged "(persona física)"; only when a tool groups them (a masking deployment), one row "(personas físicas)" apart, no number.
 - The `_norm` columns are in capitals without accents. ASSE is `ADMINISTRACION DE SERVICIOS DE SALUD DEL ESTADO`, UTE `ADMINISTRACION NACIONAL DE USINAS Y TRASMISIONES ELECTRICAS`, OSE `ADMINISTRACION DE LAS OBRAS SANITARIAS DEL ESTADO`.
 
 ## 6. Citing a purchase
@@ -113,12 +113,11 @@ Also:
 
 **1. ¿Quiénes son los mayores proveedores de la Intendencia de Montevideo en 2025?** `total_general`: all suppliers. A second query for purchases to cite.
 ```sql
-select case when posible_persona_fisica = 0 then row_number() over (partition by posible_persona_fisica order by sum(monto_sin_impuestos) desc) end as puesto,
-  case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut,
-  count(distinct publicacion_id) as n_compras, count(distinct proveedor_id) as n_proveedores, round(sum(monto_sin_impuestos)) as total, round(sum(sum(monto_sin_impuestos)) over ()) as total_general
+select row_number() over (order by sum(monto_sin_impuestos) desc) as puesto, proveedor as quien, rut, posible_persona_fisica as persona_fisica,
+  count(distinct publicacion_id) as n_compras, round(sum(monto_sin_impuestos)) as total, round(sum(sum(monto_sin_impuestos)) over ()) as total_general
 from v_adjudicaciones
 where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0
-group by case when posible_persona_fisica = 1 then 0 else proveedor_id end order by puesto limit 11
+group by proveedor_id order by puesto limit 10
 ```
 
 **2. ¿Qué le adjudicó la IMM a Ducelit?** `rupe_find_supplier("ducelit")` gives the RUT; then, with `params` `["212417240011"]`:

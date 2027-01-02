@@ -29,19 +29,15 @@
    "title": "Largest suppliers of a buyer",
    "question": "¿Quiénes fueron los mayores proveedores en pesos de la Intendencia de Montevideo en 2025?",
    "recipe": {
-    "sql": "select case when posible_persona_fisica = 0 then row_number() over (partition by posible_persona_fisica order by sum(monto_sin_impuestos) desc) end as puesto, case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by case when posible_persona_fisica = 1 then 0 else proveedor_id end order by puesto limit 11"
+    "sql": "select row_number() over (order by sum(monto_sin_impuestos) desc) as puesto, proveedor as quien, rut, posible_persona_fisica as persona_fisica, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by proveedor_id order by puesto limit 10"
    },
    "citable_sql": "select publicacion_id, fecha, inciso, tipo_procedimiento, numero, coalesce(objeto, group_concat(distinct descripcion)) as que, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by publicacion_id, moneda order by total desc limit 50",
    "must_contain": [
     "C\\.? ?I\\.? ?E\\.? ?M\\.? ?S\\.? ?A",
-    "[Ss][Tt][Ii][Ll][Ee][Rr]",
-    "personas f[ií]sicas"
+    "[Ss][Tt][Ii][Ll][Ee][Rr]"
    ],
    "min_cited": 1,
-   "must_not_contain": [
-    "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}personas? f[ií]sicas?"
-   ],
-   "notes": "puesto numbers the companies alone; the row without one is the natural persons together, given apart and without a number. Run 13 gave them the third place and every company after them one place too low: that is wrong (puestos of rupe_sql_query has the places when a query puts them in one of its rows)."
+   "notes": "Every supplier has its place by amount, natural persons included, by name and tagged as such (persona_fisica = 1): since 2027-01-02 the deployment hides nothing. Until then they were one row apart without a number. On a deployment that masks, the tools group them and that row has no place."
   },
   {
    "id": "02-compras-imm-a-empresa",
@@ -170,7 +166,7 @@
    "title": "Suppliers of the health service",
    "question": "¿Qué empresas le vendieron más a ASSE en 2025, en pesos?",
    "recipe": {
-    "sql": "select case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total, round(sum(sum(monto_sin_impuestos)) over ()) as total_general from v_adjudicaciones where inciso_norm = 'ADMINISTRACION DE SERVICIOS DE SALUD DEL ESTADO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by case when posible_persona_fisica = 1 then 0 else proveedor_id end order by total desc limit 10"
+    "sql": "select proveedor as quien, rut, posible_persona_fisica as persona_fisica, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total, round(sum(sum(monto_sin_impuestos)) over ()) as total_general from v_adjudicaciones where inciso_norm = 'ADMINISTRACION DE SERVICIOS DE SALUD DEL ESTADO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by proveedor_id order by total desc limit 10"
    },
    "must_contain": [
     "[Gg][Aa][Dd][Oo][Rr]"
@@ -178,8 +174,7 @@
    "coverage_caveat": true,
    "notes": "A total of ASSE is not asked for; if the answer gives one it is total_general (run 6 wrote one that no result had, less than half of it). Three purchases of 2025 are equal, UYU 105,098,580: an answer that cites one cites the three (empates of rupe_sql_query looks beyond the limit of the query; run 13 cited two).",
    "must_not_contain": [
-    "(?:unos|cerca de|aproximadamente|alrededor de) (?:\\$|UYU) ?3[.,]?[12]\\d\\d",
-    "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}personas? f[ií]sicas?"
+    "(?:unos|cerca de|aproximadamente|alrededor de) (?:\\$|UYU) ?3[.,]?[12]\\d\\d"
    ],
    "required_if": [
     {
