@@ -1,6 +1,7 @@
 """The bot's instructions and the test catalog: every statement in them runs on the schema of the code."""
 import json
 import re
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -98,7 +99,7 @@ def test_every_column_used_is_in_the_file(database, sql):
         assert columns <= set().union(*(HERE[t] for t in tables)), table
 
 
-SQL_WORDS = set("select coalesce case when then end from where and or in is not null group by order desc asc limit as count sum min max round like distinct join using in group_concat".split())
+SQL_WORDS = set("select coalesce case when then end from where and or in is not null group by order desc asc limit as count sum min max round like distinct join using in group_concat row_number over".split())
 # Columns of `actores` there, which the query of most observed spending joins.
 THERE_ACTORES = {"actores", "actor_id", "nombre", "rut", "tipo", "posible_persona_fisica"}
 
@@ -220,14 +221,14 @@ def test_ids_are_unique():
 
 
 @pytest.mark.parametrize("answer, said", [
-    ("Lista parcial: se muestran hasta 16 de las 58 compras; los totales cubren las 58.", True), ("Se listan 6 de 58 compras", True), ("Estas no son todas las ventas", True),
+    ("Hay 686 proveedores en pesos; esta lista no es completa.", True), ("Lista parcial: se muestran hasta 16 de las 58 compras; los totales cubren las 58.", True), ("Se listan 6 de 58 compras", True), ("Estas no son todas las ventas", True),
     ("Se muestran solo las cinco mayores de cada moneda", True), ("La lista no es completa", True), ("Estas son solo las mayores", True), ("La lista muestra 16 de las 8.742 compras", True),
     ("2026 es parcial: solo compras con llamado publicado, hasta el 14 de abril", False), ("Cobertura: 2022, 2024 y 2025 completos", False), ("Los datos incluyen 2026, que es parcial", False),
     ("La lista muestra las mayores compras; 2026 es parcial", False), ("Aparecen 2 compras de 2025", False), ("Estas son las 5 mayores de 2024", False), ("2023 figura como parcial", False)])
 def test_only_a_sentence_on_the_list_says_that_it_is_cut(answer, said):
     for number in ("26", "27"):
         assert bool(re.search(case(number)["must_contain"][0], answer, re.I)) == said
-    assert re.search(case("26")["must_contain"][0], core._partial_list(16, 58))
+    assert re.search(case("26")["must_contain"][0], core._partial_list(58))
 
 
 @pytest.mark.parametrize("number, answer, wrong", [
@@ -255,3 +256,18 @@ def test_the_call_without_an_outcome_is_picked_live(database):
     database.execute("update compras set clase = 'resultado', estado = 'adjudicada_totalmente' where id = '900002'")
     database.commit()
     assert run(variables)["rows"] == []
+
+
+def test_the_total_of_example_2_adds_the_exact_amounts(database):
+    """The sum of the rounded amounts came out 2 pesos high."""
+    example = next(e for e in EXAMPLES if "total_moneda" in e)
+    assert "round(sum(monto_sin_impuestos))" not in example and "round(sum(total) over (partition by moneda)) as total_moneda" in example
+
+
+def test_the_ranking_of_fines_numbers_its_rows():
+    query = re.search(r"`(select [^`]*) limit 13`", TEXT)[1]
+    there = sqlite3.connect(":memory:")
+    there.execute("create table v_actor_actos (actor_id, actor_nombre, actor_rut, moneda, monto, fecha, numero, source_url, grupo, tipo_acto, resultado, actor_tipo, posible_persona_fisica)")
+    for actor, amounts in ((1, [5]), (2, [1, 1]), (3, [9]), (4, [3, 4])):
+        there.executemany("insert into v_actor_actos values (?, ?, 'x', 'UR', ?, '2025-01-01', 'n', 'u', 'sanciones', 'multa', 'sanciona', 'empresa', 0)", [(actor, f"E{actor}", a) for a in amounts])
+    assert [r[:2] for r in there.execute(query)] == [(1, "E4"), (2, "E2"), (3, "E3"), (4, "E1")]
