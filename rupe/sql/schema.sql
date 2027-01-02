@@ -231,7 +231,7 @@ create table if not exists cobertura_mensual (
   llamados              integer not null,    -- calls without an outcome here
   resultados            integer not null,
   completo              integer not null,    -- 1: the collector read the list of outcomes of each of its days
-  completitud_estimada  integer,             -- %: these outcomes over those of the same month of anio_referencia, 100 at most. How much is loaded, not how much was bought
+  completitud_estimada  real,                -- %: these outcomes over those of the same month of anio_referencia, 100 at most. How much is loaded, not how much was bought
   anio_referencia       integer,             -- the last year with a whole yearly file
   con_lineas_faltantes  integer not null,    -- outcomes of more than 100 lines: only the first 100 are here
   primary key (anio, mes)

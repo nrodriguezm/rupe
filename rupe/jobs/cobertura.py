@@ -28,7 +28,7 @@ def build(conn) -> int:
             calls, outcomes, cut = found.get((year, month), (0, 0, 0))
             first, last = f"{year}-{month}-01", f"{year}-{month}-{monthrange(year, int(month))[1]}"
             complete = any(a <= first and last <= b for a, b in runs)
-            estimate = min(100, round(100 * outcomes / usual[month])) if usual.get(month) else None
+            estimate = min(100, round(100 * outcomes / usual[month], 1)) if usual.get(month) else None
             conn.execute("insert into cobertura_mensual values (?,?,?,?,?,?,?,?)", (year, int(month), calls, outcomes, int(complete), estimate, reference if estimate is not None else None, cut))
             done += 1
     return done
