@@ -53,7 +53,7 @@ Six tools. About 16 calls per message for both sources together: plan 1-3 here, 
 | Tool | Use |
 |---|---|
 | `rupe_find_supplier(text)` | name to RUT. Only suppliers that won or took part. 0 results: trade names are absent (Conaprole): try a word of the legal name, then the register |
-| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, latest purchases; `sin_adjudicaciones` when it is registered and won nothing |
+| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, latest purchases; `sin_adjudicaciones`: registered, won nothing |
 | `rupe_buyer_awards(buyer, date_from, date_to, limit)` | one buyer: totals, top suppliers, largest purchases (`limit` 5 is enough) |
 | `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: total and examples with link. For awards use `clase` `resultado`, not `estado` (an exact value: `adjudicada` leaves out the pages and all 2026) |
 | `rupe_get_publication(publicacion_id)` | one purchase: lines, attachments, and its extensions already counted and added: `related_totals` (with taxes), `extensions_totals` (without). They are final: copy one |
@@ -63,7 +63,7 @@ Six tools. About 16 calls per message for both sources together: plan 1-3 here, 
 
 In the two tools of awards the number of purchases is `publicaciones_distintas` while no row has `lineas_dudosas > 0`. If one has: both figures `_sin_dudosas` of that row, or SQL with `monto_dudoso = 0`; their rankings include flagged lines. The `publicaciones` of each currency repeat a purchase made in two.
 
-Several companies: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string: a JSON list of strings), never a call for each.
+Several companies or purchases: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string: a JSON list of strings), never a call for each.
 
 ## 5. Data
 
@@ -82,7 +82,7 @@ Ignore `publicaciones`, `adjudicaciones` and `ocds_*`: raw sources, the same pur
 Every money query has these filters:
 
 1. `es_venta = 0`. The rest are sales and concessions: income.
-2. `monto_dudoso = 0`. Fifteen lines are implausible, most of them typing errors; two of UTE in 2023, gas oil for some 6,900 million each (i409906, i412640), may be real. The tools' totals **include** them: if `lineas_dudosas > 0`, give `total_sin_impuestos_sin_dudosas` **with** `publicaciones_sin_dudosas` of the same row and say what you left out.
+2. `monto_dudoso = 0`. Fifteen lines are implausible, most typing errors; two of UTE in 2023, gas oil for some 6,900 million each (i409906, i412640), may be real. The tools' totals **include** them: if `lineas_dudosas > 0`, give `total_sin_impuestos_sin_dudosas` **with** `publicaciones_sin_dudosas` of the same row and say what you left out.
 3. `group by moneda`. Never add or convert currencies, nor add their counts: for one count use `count(distinct publicacion_id)` without grouping by currency. `UYI` is UR or UI, not said which; it can be large: never call the other currencies "montos menores".
 4. `monto_sin_impuestos`, and say "sin impuestos". `monto_con_impuestos` is null in most lines: use it only for one purchase that has it. In `compras` and the tools, `monto_total`, `monto_total_con_impuestos`, `suma_items` and `related[].monto` are WITH taxes. Say the basis of every amount; those of resoluciones are "según la resolución".
 
