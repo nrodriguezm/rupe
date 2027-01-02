@@ -669,6 +669,8 @@ def test_every_publication_comes_with_its_link(database):
     assert named["enlaces"] == {"800001": "x"} and "enlaces: " in named["note"]
     assert sql("select count(*) from v_adjudicaciones where publicacion_id = ?", params=["800001"])["enlaces"] == {"800001": "x"}
     assert sql("select group_concat(publicacion_id) as publicaciones from v_adjudicaciones where publicacion_id in ('800001', '800002')")["enlaces"] == {"800001": "x", "800002": "x"}
+    assert sql("select id, '800002' as original_id, source_url from compras where id = '800001'")["enlaces"] == {"800002": "x"}
+    assert sql("select id, null as source_url from compras where id = '800003' and anio = 2025")["enlaces"] == {"800003": "x"}
     assert "enlaces" not in sql("select publicacion_id, source_url from v_adjudicaciones where publicacion_id = '800001'")
     assert "enlaces" not in sql("select count(*) from v_adjudicaciones where anio = 2025")
 
