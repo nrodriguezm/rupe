@@ -34,6 +34,7 @@ RELIST_HOURS = 20
 MAX_STRANGE = 5              # answers in a row that are not what was asked for
 SECONDS_PER_ANSWER = 0.7     # assumed, only for the estimate
 BYTES_PER_PAGE = 17_000      # mean of the 81,170 pages stored so far
+MAX_UNREADABLE = 3           # times that a page of lines is asked for when its answer is not one
 BLOCK_HOURS = (2, 12, 48)    # no run may start before this, after the 1st, 2nd and later block in a row
 
 
@@ -94,9 +95,10 @@ class Collector:
 
     def missing_lines(self) -> list[tuple[str, int]]:
         """Publications stored with only some of their pages of lines, and how many pages are missing."""
-        done = {r[0] for r in self.state.execute("select id from paginas where tipo = 'items'")}
-        return [(r["id"], r["n"]) for r in self.db.execute("select id, paginas_items - paginas_capturadas as n from publicaciones where n > 0")
-                if r["id"] not in done]
+        mine = {r[0]: r for r in self.state.execute("select id, sum(estado = 'ok') as ok, max(estado = 'ausente' or relecturas >= ?) as given_up from paginas "
+                                                    "where tipo = 'items' group by id", (MAX_UNREADABLE,))}
+        return [(r["id"], r["n"]) for r in self.db.execute("select id, paginas_items, paginas_items - paginas_capturadas as n from publicaciones where n > 0")
+                if not (own := mine.get(r["id"])) or not own["given_up"] and own["ok"] < r["paginas_items"] - 1]
 
     def extensions(self) -> list[str]:
         done = {r[0] for r in self.state.execute("select id from paginas where tipo = 'ampliacion'")}
@@ -204,11 +206,18 @@ class Collector:
             except NotAPublication as exc:
                 self._expect(r, path, str(exc))
                 done["estado"] = "ilegible"
+                if tipo == "items":
+                    done["relecturas"] = row["relecturas"] + 1
             else:
                 self.strange = 0
                 sha = hashlib.sha256(r.body).hexdigest()
                 if sha != row["sha256"]:
                     done |= {"sha256": sha, "path": self._save(tipo, id_, pagina, sha, r.body, now)}
+                elif tipo == "items":        # the same lines as before, seen after the new first page: `rupe replay` only takes those that are later than it
+                    if (self.root / row["path"]).is_file():
+                        os.utime(self.root / row["path"])
+                    else:
+                        done["path"] = self._save(tipo, id_, pagina, sha, r.body, now)
                 if tipo == "detalle":
                     still_open = row["motivo"] == "abierta" and done["clase"] == "llamado"
                     done["relecturas"] = row["relecturas"] + 1 if still_open else row["relecturas"]
@@ -216,8 +225,8 @@ class Collector:
         if tipo != "ampliacion" and done["estado"] == "ok":
             # the numbered links are a window: the last pages only appear on the later ones
             for n in range(2 if tipo == "detalle" else pagina + 1, pages + 1):
-                have = self.state.execute("select pedida_en from paginas where tipo = 'items' and id = ? and pagina = ?", (id_, n)).fetchone()
-                if not have or (tipo == "detalle" and "sha256" in done):
+                have = self.state.execute("select estado from paginas where tipo = 'items' and id = ? and pagina = ?", (id_, n)).fetchone()
+                if not have or (tipo == "detalle" and ("sha256" in done or have["estado"] == "ilegible")):
                     state.want(self.state, "items", id_, "lineas", n)
         columns = ", ".join(f"{k} = ?" for k in done)
         self.state.execute(f"update paginas set {columns} where tipo = ? and id = ? and pagina = ?", [*done.values(), tipo, id_, pagina])

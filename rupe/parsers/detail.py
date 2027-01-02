@@ -172,7 +172,7 @@ def parse_detail(data: bytes, external_id: str) -> dict:
     relaciones = []
     for tr in _table(root, "LISTA DE AMPLIACI"):
         cells, href = tr.findall("td"), _first(tr.xpath(".//a/@href")) or ""
-        related = re.search(r"/id/([^/]+)", href)
+        related = re.search(r"/id/(i?[0-9]+)(?![^/?#])", href)
         total, cur, _ = amount(_text(cells[-1]))
         label = _text(cells[0])
         relaciones.append({"tipo": "renovacion" if norm(label).startswith("RENOVA") else "ampliacion", "etiqueta": label,

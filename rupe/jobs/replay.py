@@ -42,15 +42,15 @@ def _stamp(path: Path) -> str:
 
 
 def _scan_items(conn, roots: list[Path]) -> int:
-    """Index the further pages of lines; the publication of a new one is parsed again."""
-    known, new = {r[0] for r in conn.execute("select path from raw_items")}, 0
+    """Index the further pages of lines; the publication of a new one, or of one that the collector saw again unchanged (a new time), is parsed again."""
+    known, new = dict(conn.execute("select path, capturado from raw_items").fetchall()), 0
     for root in roots:
         for path in sorted((root / "items").rglob("*.html")) if (root / "items").is_dir() else ():
             rel, m = path.relative_to(root).as_posix(), _ITEMS_NAME.match(path.name)
-            if m and rel not in known:
-                known.add(rel)
+            if m and known.get(rel) != (stamp := _stamp(path)):
+                known[rel] = stamp
                 new += 1
-                conn.execute("insert into raw_items values (?,?,?,?,?)", (rel, m[1], int(m[2]), _stamp(path), path.stat().st_size))
+                conn.execute("insert or replace into raw_items values (?,?,?,?,?)", (rel, m[1], int(m[2]), stamp, path.stat().st_size))
                 conn.execute("update raw_files set parser_version = null where publicacion_id = ? and ultimo = 1", (m[1],))
     return new
 

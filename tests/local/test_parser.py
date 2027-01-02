@@ -42,6 +42,14 @@ def test_register_documents():
     assert documento_registro("ARGENTINA", "219999990016")[0] == "EXTRANJERO"       # 12 digits abroad are not a RUT
 
 
+def test_impossible_dates_and_ids_with_a_query():
+    assert date_time("31/04/2026 10:00hs") == (None, None) and date_time("29/02/2024") == ("2024-02-29", None)
+    table = '<table><caption>Lista de ampliaciones</caption><tbody><tr><td><a href="/consultas/detalle/id/{}">Ampliación</a></td><td>01/02/2026</td><td>$ 10,00</td></tr></tbody></table>'
+    for link, found in (("i900077?x=1", "i900077"), ("900077#top", "900077"), ("900077/", "900077"), ("900077", "900077"), ("nada", None)):
+        assert parse_detail(award_page(side=table.format(link)), "900001")["relaciones"][0]["relacionada_id"] == found
+    assert parse_detail(award_page("31/04/2026 10:00hs"), "900001")["fecha_publicacion"] is None
+
+
 def test_possible_natural_person():
     assert posible_persona_fisica("RUT", "PEREZ INEXISTENTE JUANA") == 1
     assert posible_persona_fisica("CI", "CUALQUIERA SA") == 1

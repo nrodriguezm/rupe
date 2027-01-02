@@ -1,5 +1,7 @@
 # Analytics v1 (Issue #9)
 
+**Legacy**: this describes the retired Postgres pipeline, not the `rupe` package.
+
 This layer provides query-ready analytics over pipeline data.
 
 ## Refresh

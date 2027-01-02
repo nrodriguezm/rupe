@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import date
 
 
 def norm(text) -> str:
@@ -87,6 +88,9 @@ _DATE = re.compile(r"(\d{2})/(\d{2})/(\d{4})(?:\s+(\d{2}:\d{2}))?")
 
 
 def date_time(text: str | None) -> tuple[str | None, str | None]:
-    """'21/03/2024 16:01hs' -> ('2024-03-21', '16:01')."""
+    """'21/03/2024 16:01hs' -> ('2024-03-21', '16:01'). A day that does not exist ('31/04/2026') is no date."""
     m = _DATE.search(text or "")
-    return (f"{m[3]}-{m[2]}-{m[1]}", m[4]) if m else (None, None)
+    try:
+        return (date(int(m[3]), int(m[2]), int(m[1])).isoformat(), m[4]) if m else (None, None)
+    except ValueError:
+        return None, None

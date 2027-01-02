@@ -204,7 +204,7 @@ def register(database, *rows):
 
 def test_registered_without_awards(database):
     register(database, ("019999990013", "Otra Inventada SRL", 0), ("219999990024", "Zeta Uno SA", 0), ("219999990057", "Zeta Dos SA", 0), ("219999990032", "Irreal Inexistente Ana", 1))
-    for arguments in ({"rut": "019999990013"}, {"rut": "01.999999.0013"}, {"name": "otra inventada"}, {"name": "Otra Inventada SRL", "buyer": "intendencia de prueba"}):
+    for arguments in ({"rut": "019999990013"}, {"rut": "01.999999.0013"}, {"name": "otra inventada"}, {"name": "01.999999.0013"}, {"name": "Otra Inventada SRL", "buyer": "intendencia de prueba"}):
         result = call_tool("rupe_supplier_awards", arguments)
         assert "error" not in result, result
         assert (result["supplier"]["rut"], result["supplier"]["rupe_estado"], result["supplier"]["en_rupe"], result["supplier"]["n_adjudicaciones"]) == ("019999990013", "ACTIVO", 1, 0)

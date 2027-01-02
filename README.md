@@ -1,170 +1,65 @@
-# RUPE Pipeline
+# rupe
 
-Uruguayan state procurement (ARCE / Compras Estatales publications and the RUPE supplier register).
+Uruguayan state procurement in one local SQLite file, with read-only query tools for a shell, an MCP client or a chatbot.
 
-## Local pipeline (current)
+Two public sources of ARCE (Compras Estatales) are joined, each publication once: the pages of the site, captured until April 2026, and the yearly
+open-data files of 2022 to 2025. The RUPE supplier register is loaded beside them. No server, no Supabase, and no network access except
+`rupe collect --start`, which nobody runs without the owner's approval.
 
-The `rupe` package turns the raw detail pages and ARCE's yearly open-data files into one SQLite file and answers questions over it. No Postgres, no Supabase, no
-network access, except `rupe collect --start`, which nobody runs without the owner's approval.
+## Start from nothing
 
 ```bash
 uv sync
 export RUPE_DATA_DIR=data RUPE_RAW_DIR=/path/to/raw_storage     # the raw directory is only read
-uv run rupe replay --year 2026     # scan + parse + suppliers; without --year, everything
-uv run rupe bulk --zip ocds-2025.zip     # a yearly file, downloaded by hand
+uv run rupe replay                                              # captured pages: scan, parse, suppliers
+uv run rupe suppliers --csv rupe-noviembre-2026.csv             # the register, downloaded by hand
+uv run rupe bulk --zip ocds-2025.zip                            # a yearly file, downloaded by hand; one call for each
 uv run rupe stats
-uv run rupe tool rupe_buyer_awards '{"buyer": "intendencia de montevideo"}'
-uv run pytest
+uv run rupe tool rupe_buyer_awards '{"buyer": "ute"}'
+uv run rupe publish                                             # the copy without personal documents, which the HTTP server needs
+RUPE_DB_PATH=data/public/rupe.db RUPE_MCP_TOKEN=... uv run rupe mcp --http 127.0.0.1:8765
 ```
 
-- [docs/querying.md](docs/querying.md): tables, views, tools, how to read the money
+Run `rupe publish` again after every load. `rupe mcp` without `--http` is a stdio server on the whole database, for its owner.
+
+## Environment
+
+| Variable | Default | What |
+|---|---|---|
+| `RUPE_DATA_DIR` | `data` | where the database and its copies live |
+| `RUPE_RAW_DIR` | `RUPE_COLLECT_DIR` | directories with the captured pages, separated by `:`; only read |
+| `RUPE_DB_PATH` | `<data>/rupe.db` | the database that the commands and the tools use |
+| `RUPE_PUBLIC_DB_PATH` | `<data>/public/rupe.db` | where `rupe publish` writes |
+| `RUPE_MCP_TOKEN` | none | bearer token of the HTTP server, 24 characters or more; needed beyond loopback |
+| `RUPE_MCP_ALLOWED_HOSTS` | none | extra host names, separated by commas |
+| `RUPE_MCP_MAX_RESULT_CHARS` | 200,000 over HTTP | longest result; the deployment sets 60,000 |
+| `RUPE_MASK_CI` | off | `1` masks C.I. numbers over stdio too |
+| `RUPE_SQL_TIMEOUT` | `10` | seconds for a query |
+| `RUPE_COLLECT_DIR`, `RUPE_REQUEST_DELAY`, `RUPE_SITE` | | of the collector: [docs/plan.md](docs/plan.md) |
+
+## Tests
+
+```bash
+uv run pytest          # tests/local: invented data, no network
+```
+
+[docs/catalog/cases.json](docs/catalog/cases.json) has 25 questions for a chatbot, each with the query that gives the right answer. The tests run every query on an
+invented database. To grade a bot, run the recipes on the live one, ask the questions and compare by the rules in `about`; this repo has no program for that.
+
+## Documents
+
+- [docs/querying.md](docs/querying.md): tables, views, tools, how to read the money, what is never served
+- [docs/bot-instructions.md](docs/bot-instructions.md): instructions for a chatbot that uses the tools
 - [docs/bulk.md](docs/bulk.md): the yearly files against the pages, and how they are joined
 - [docs/coherence.md](docs/coherence.md): conventions shared with the resoluciones project
-- [docs/deploy-spider1.md](docs/deploy-spider1.md): where it runs and how to re-run it
+- [docs/deploy-spider1.md](docs/deploy-spider1.md): where it runs and how to run it again
 - [docs/plan.md](docs/plan.md): sources by period, and the collector and how to start it
-- [docs/bot-instructions.md](docs/bot-instructions.md): instructions for a chatbot that uses the tools; [docs/catalog/cases.json](docs/catalog/cases.json): questions to test it
 
-## Legacy pipeline (Postgres / Supabase)
+## Data
 
-Everything below describes `pipeline/`, `apps/` and `scripts/`, kept for reference and not used by the package above. Some jobs it
-mentions exist only on the branch `spider1-wip-2026-04`.
+Published by ARCE on the [open-data catalogue](https://catalogodatos.gub.uy/) and on [Compras Estatales](https://www.comprasestatales.gub.uy/). This project is not theirs.
 
-Pipeline to ingest, normalize, score, and assign procurement opportunities from Uruguay public sources (ARCE/Compras Estatales + RUPE datasets).
+## Legacy
 
-### MVP modules
-
-- `pipeline/collectors/` — fetch listings, details, and RUPE datasets
-- `pipeline/transforms/` — normalize, resolve entities, score, assign
-- `pipeline/delivery/` — digest/alert outputs
-- `pipeline/sql/` — schema and migrations
-- `pipeline/config/businesses/` — matching profiles per business
-
-### Quickstart
-
-```bash
-# recommended helper
-./scripts/bootstrap_local.sh
-
-# or manual
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-```
-
-Run a sample collector:
-
-```bash
-python pipeline/collectors/compras_listings.py
-```
-
-Run demo scoring + digest:
-
-```bash
-python pipeline/main.py
-```
-
-Run listings ETL (parse + normalize + DB upsert):
-
-```bash
-# requires DATABASE_URL or local postgres in defaults
-python pipeline/jobs/run_listings_etl.py
-```
-
-Run RSS ETL (recommended incremental source):
-
-```bash
-python pipeline/jobs/run_rss_etl.py
-```
-
-Run RUPE supplier ingestion:
-
-```bash
-python pipeline/jobs/run_rupe_ingest.py
-```
-
-Run entity resolution + assignment and digest generation:
-
-```bash
-python pipeline/jobs/run_entity_resolution.py
-python pipeline/jobs/run_assignment_etl.py
-python pipeline/jobs/run_digest.py
-```
-
-Run detail enrichment (fills richer descriptions/buyer hints):
-
-```bash
-python pipeline/jobs/run_details_enrich.py
-```
-
-Run full sequence:
-
-```bash
-python pipeline/jobs/run_all.py
-```
-
-Raw snapshot + replay utilities:
-
-```bash
-python pipeline/jobs/run_capture_raw_details.py
-python pipeline/jobs/run_replay_from_raw.py
-```
-
-Attachment ingestion (download + extract + summary):
-
-```bash
-python pipeline/jobs/run_attachment_ingest.py
-python pipeline/jobs/run_archive_extract.py   # unzip/7z extract + child file processing
-python pipeline/jobs/run_specs_extract.py     # extract searchable item/product/service specs
-```
-
-Open-call refresh (status + deadline urgency view):
-
-```bash
-python pipeline/jobs/run_open_calls_refresh.py
-# query view: v_open_calls_with_deadlines
-```
-
-Analytics layer refresh (Issue #9):
-
-```bash
-python pipeline/jobs/run_analytics_refresh.py
-# applies sql/analytics_v1.sql and updates analytics.quality_daily + dimensions
-```
-
-Query cookbook:
-
-```bash
-# see ready-to-run examples
-cat sql/query_cookbook_v1.sql
-# docs
-cat docs/analytics_v1.md
-```
-
-Closed-call outcomes (winner + runner-up when present):
-
-```bash
-python pipeline/jobs/run_outcomes_extract.py
-```
-
-Sync local raw files to Supabase Storage bucket:
-
-```bash
-python pipeline/jobs/run_sync_storage.py
-```
-(uses `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET`)
-
-### Suggested cron schedule
-
-```cron
-*/30 * * * *  cd /path/to/rupe && . .venv/bin/activate && python pipeline/jobs/run_rss_etl.py
-35 * * * *    cd /path/to/rupe && . .venv/bin/activate && python pipeline/jobs/run_details_enrich.py
-40 * * * *    cd /path/to/rupe && . .venv/bin/activate && python pipeline/jobs/run_entity_resolution.py
-5 * * * *     cd /path/to/rupe && . .venv/bin/activate && python pipeline/jobs/run_assignment_etl.py
-10 8 * * *    cd /path/to/rupe && . .venv/bin/activate && python pipeline/jobs/run_digest.py
-```
-
-If cron is unavailable on host/container, run background loop:
-
-```bash
-nohup ./scripts/start_fetch_loop.sh 30 > logs/nohup-loop.out 2>&1 &
-```
+`pipeline/`, `apps/`, `sql/`, `samples/`, `requirements.txt`, `tests/test_*.py` and every script but `scripts/collect_loop.sh` are the first version, on Postgres and Supabase. It is retired,
+nothing in `rupe/` imports it, and some of its jobs exist only on the branch `spider1-wip-2026-04`. [docs/analytics_v1.md](docs/analytics_v1.md) describes its views.

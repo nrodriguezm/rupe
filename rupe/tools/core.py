@@ -354,8 +354,11 @@ _BY_NAME = f"""
         order by n_adjudicaciones desc, n_participaciones desc, id limit ?"""
 
 
+_LIKE_A_RUT = re.compile(r"\D*(\d\D?){11,12}\D*")
+
+
 def _find(conn, text: str, limit: int) -> list[dict]:
-    rut = normalize_rut(text) if re.fullmatch(r"\D*(\d\D?){11,12}\D*", text) else None
+    rut = normalize_rut(text) if _LIKE_A_RUT.fullmatch(text) else None
     if rut:
         return _rows(conn, f"select {_SUPPLIER} from proveedores where rut = ?", (rut,))
     as_written = _BY_NAME.format(key="rupe_norm(nombre)", own="nombre_norm", where="{where}"), text
@@ -387,6 +390,8 @@ def _registered(conn, rut, name) -> list[dict]:
 
 
 def _one_supplier(conn, proveedor_id, rut, name) -> dict:
+    if name and not rut and _LIKE_A_RUT.fullmatch(name) and normalize_rut(name):
+        rut, name = name, None
     if proveedor_id is not None:
         found = _rows(conn, f"select {_SUPPLIER} from proveedores where id = ?", (proveedor_id,))
     elif rut or name:
@@ -699,7 +704,7 @@ def search_publications(query: str = "", buyer: str | None = None, clase: str | 
         source, order, snippet = "compras p", "p.fecha desc, p.pid desc", "null"
         if query.strip():
             # plain words are quoted, so punctuation cannot break the query; operators are passed through
-            if not re.search(r'["*()]|\b(?:OR|NOT|NEAR)\b', query):
+            if not re.search(r'["*()]|\b(?:AND|OR|NOT|NEAR)\b', query):
                 query = " ".join(f'"{w}"' for w in query.split())
             source += " join compras_fts on compras_fts.rowid = p.pid"
             where.append("compras_fts match ?")
