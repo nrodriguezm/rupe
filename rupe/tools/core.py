@@ -1160,6 +1160,17 @@ def _in_currency(currency: str | None) -> str:
     return _CURRENCIES.get(currency, currency)
 
 
+def _both_currencies(of: dict, total: int) -> str:
+    """Say how many purchases sit in more than one currency, with the real number."""
+    extra = sum(of.values()) - total
+    if extra <= 0:
+        return ""
+    if len(of) == 2:
+        return ("; 1 compra está en las dos monedas" if extra == 1
+                else f"; {extra} compras están en las dos monedas")
+    return "; algunas compras están en más de una moneda"
+
+
 def _partial_list(total: int, what: str = "compras", of: str = "") -> str:
     """A sentence to be copied when a list is cut. It says nothing of how many rows were returned: a bot that showed 5 of the 10 wrote 'se muestran 10 de 686'."""
     return f"Hay {_n(total)} {what}{of}; esta lista no es completa."
@@ -1177,7 +1188,7 @@ def _partial_awards(lists: list[list[dict]], distinct: dict | None, every: list[
     if len(of) > 1:
         out["awards_total_nota"] = f"awards_total ({_n(sum(of.values()))}) suma las de todas las monedas ({each}), y repite las compras hechas en dos: no es la cantidad de ninguna moneda" + (f". Compras distintas: {_n(distinct['total'])}" if distinct else "")
     if sum(of.values()) > len(shown):
-        out["aviso_lista"] = (_partial_list(distinct["total"], "compras en total", f" ({each}{'; una compra en dos monedas está en las dos' if sum(of.values()) > distinct['total'] else ''})" if len(of) > 1 else "")
+        out["aviso_lista"] = (_partial_list(distinct["total"], "compras en total", f" ({each}{_both_currencies(of, distinct['total'])})" if len(of) > 1 else "")
                               if distinct else "Esta lista de compras no es completa.")          # None: no time to count them
     return out
 

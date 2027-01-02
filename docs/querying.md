@@ -33,7 +33,7 @@ Also: `ruts_omitidos`, how many RUTs were taken out of rows where they stood bes
 `rubro_principal_por_publicacion`, when the query shows one description, or the list, for a purchase of several items and no `objeto`.
 `rubro_principal`, with its share `rubro_principal_pct`, is the item with most of the money of a purchase, implausible lines apart; the tools give it in every list of purchases. A row whose `inciso` is null has `comprador_nota`.
 
-Sentences and numbers made to be copied: `aviso_lista` when a list is cut ("Hay 58 compras en total (49 en pesos, 18 en dólares; una compra en dos monedas está en las dos); esta lista no es completa."), also in each row of
+Sentences and numbers made to be copied: `aviso_lista` when a list is cut ("Hay 58 compras en total (49 en pesos, 18 en dólares; 9 compras están en las dos monedas); esta lista no es completa."), also in each row of
 `totals_all_years` for its currency, and never with the number of rows returned, because the answer may show fewer; `aviso_proveedores`, from the `frase` of each currency in `proveedores_por_moneda`, with the count and the total of companies and of natural persons apart;
 `cita` in every row of a purchase, its id, date and link in one text (`enlaces` in a SQL result: the link of the publications whose row has none, or that the query names; `enlaces_empate` beside `empate_con`); `puesto`, the place of a row in its currency,
 in `top_suppliers_by_currency`, `largest` and `largest_awards`; `empate_con`, the purchases of exactly the same amount (`empates` in a SQL result ordered by amount); `lineas_dudosas_por_anio`, the flagged lines of each year over all the
