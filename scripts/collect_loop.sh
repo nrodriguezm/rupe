@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collection loop: the calls since FROM, every outcome since OUTCOMES_FROM, the missing lines; after every stretch a replay
+# Collection loop: the calls since FROM, every outcome since OUTCOMES_FROM; after every stretch a replay
 # and a new served copy; and the same again once a day. It is the service `rupe-loop`: docs/deploy-spider1.md.
 #
 #   scripts/collect_loop.sh [FROM=2026-04-01] [extra `rupe collect` options, e.g. --accept-missing-robots]
@@ -104,7 +104,6 @@ while true; do
     collect "$OUTCOMES_FROM" --steps outcomes "$@"
     collect "$OUTCOMES_FROM" --steps new "$@"       # the calls of before FROM: with their outcomes here, few are left
   fi
-  collect "$FROM" --steps lines "$@"
   [ -z "${RUPE_ONCE:-}" ] || { log "RUPE_ONCE is set: end"; exit 0; }
   rest "$DAY_SLEEP" "up to date"
 done

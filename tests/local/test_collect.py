@@ -116,7 +116,7 @@ def setup(tmp_path, raw, database, site, monkeypatch):
     def run(*argv, **options):
         parser = argparse.ArgumentParser()
         collect.register(parser.add_subparsers())
-        args = parser.parse_args(["collect", "--start", "--from", "2026-04-18", *argv])
+        args = parser.parse_args(["collect", "--start", "--line-pages", "--from", "2026-04-18", *argv])
         args.steps = args.steps.split(",")
         return collect.execute(args, sleep=clock.sleep, clock=lambda: clock.now, **options)
 
@@ -450,6 +450,15 @@ def test_missing_lines_of_old_captures_and_extensions(setup, site, database, tmp
     assert database.execute("select count(*) from raw_files where publicacion_id = '900077'").fetchone()[0] == 0
 
 
+def test_further_lines_are_not_asked_for_by_default(setup, site, database, tmp_path, monkeypatch):
+    """The site redirects them outside a browser session: five in a row would look like a block."""
+    _many_lines(site)
+    real = collect.execute
+    monkeypatch.setattr(collect, "execute", lambda args, **kw: real(argparse.Namespace(**{**vars(args), "line_pages": False}), **kw))
+    assert setup("--steps", "new") == 0 and not [p for p in site.log if "/items/" in p]
+    assert _captured(database) == (3, 1)
+
+
 def test_block_is_remembered(setup, site, tmp_path, capsys):
     site.days["2026-04-18"] = rss(("900010", "18/04/2026 10:00", "18/04/2026 10:00"), ("900011", "18/04/2026 10:00", "18/04/2026 10:00"))
     site.pages["/consultas/detalle/id/900010"] = CAPTCHA          # a challenge with status 200
@@ -592,15 +601,15 @@ def loop(tmp_path, codes, seconds=60, **env):
 
 
 def test_loop_runs_the_steps_and_replays(tmp_path):
-    code, calls, _ = loop(tmp_path, [5, 2, 0, 0, 0, 0])
+    code, calls, _ = loop(tmp_path, [5, 2, 0, 0, 0])
     first = "collect --start --from 2026-04-18 --max-requests 2000 --steps new --accept-missing-robots"
     early = first.replace("2026-04-18", "2026-01-01")
-    assert code == 0 and calls == [first, "replay"] * 3 + [early.replace("new", "outcomes"), "replay", early, "replay", first.replace("new", "lines"), "replay"]
+    assert code == 0 and calls == [first, "replay"] * 3 + [early.replace("new", "outcomes"), "replay", early, "replay"]
 
 
 def test_loop_only_with_calls_and_publishing(tmp_path):
     code, calls, _ = loop(tmp_path, [0, 0], RUPE_OUTCOMES_FROM="", RUPE_PUBLISH="1")
-    assert code == 0 and [c.split(" --acc")[0].rsplit(" ", 1)[-1] for c in calls] == ["new", "replay", "export-ruts", "publish", "lines", "replay", "export-ruts", "publish"]
+    assert code == 0 and [c.split(" --acc")[0].rsplit(" ", 1)[-1] for c in calls] == ["new", "replay", "export-ruts", "publish"]
 
 
 def test_loop_holds_still_after_it_stopped(tmp_path):
@@ -614,7 +623,7 @@ def test_loop_holds_still_after_it_stopped(tmp_path):
     assert report["healthy"] is False and report["loop"]["state"] == "stopped" and "blocked 3 times" in report["loop"]["text"]
 
 
-@pytest.mark.parametrize("codes, expected, runs", [([3, 3, 3, 0], 3, 3), ([3, 5, 3, 3, 0, 0, 0, 0], 0, 8), ([4], 4, 1), ([2] * 8, 2, 8)])
+@pytest.mark.parametrize("codes, expected, runs", [([3, 3, 3, 0], 3, 3), ([3, 5, 3, 3, 0, 0, 0], 0, 7), ([4], 4, 1), ([2] * 8, 2, 8)])
 def test_loop_gives_up(tmp_path, codes, expected, runs):
     code, calls, _ = loop(tmp_path, codes)
     assert code == expected and sum(c.startswith("collect") for c in calls) == runs
@@ -636,5 +645,5 @@ def test_dates_default_to_the_gap():
     parser = argparse.ArgumentParser()
     collect.register(parser.add_subparsers())
     args = parser.parse_args(["collect"])
-    assert args.start is False and args.date_from == date(2026, 4, 13) and args.delay == 5 and "extensions" not in args.steps
+    assert args.start is False and args.date_from == date(2026, 4, 1) and args.delay == 5 and args.steps == "new,outcomes" and not args.line_pages
     assert db.SCHEMA.exists()

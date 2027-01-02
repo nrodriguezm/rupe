@@ -235,7 +235,7 @@ class Collector:
                     still_open = row["motivo"] == "abierta" and done["clase"] == "llamado"
                     done["relecturas"] = row["relecturas"] + 1 if still_open else row["relecturas"]
                     self.seen[id_] = done["pedida_en"]
-        if tipo != "ampliacion" and done["estado"] == "ok":
+        if tipo != "ampliacion" and done["estado"] == "ok" and self.args.line_pages:
             # the numbered links are a window: the last pages only appear on the later ones
             for n in range(2 if tipo == "detalle" else pagina + 1, pages + 1):
                 if not self.state.execute("select 1 from paginas where tipo = 'items' and id = ? and pagina = ?", (id_, n)).fetchone():
@@ -391,9 +391,10 @@ def register(subparsers) -> None:
     p = subparsers.add_parser("collect", help="fetch new pages from the procurement site (without --start: only the plan)")
     p.add_argument("--start", action="store_true", help="make the requests; without it nothing is requested")
     p.add_argument("--status", action="store_true", help="print what the collector is doing and what is left; exit status 1 if it is stopped or stuck")
-    p.add_argument("--from", dest="date_from", type=date.fromisoformat, default=date(2026, 4, 13), help="first publication day (default 2026-04-13)")
+    p.add_argument("--from", dest="date_from", type=date.fromisoformat, default=date(2026, 4, 1), help="first day to list (default 2026-04-01)")
     p.add_argument("--to", dest="date_to", type=date.fromisoformat, help="last publication day (default today)")
-    p.add_argument("--steps", default="new,open,lines", help=f"comma list of {', '.join(STEPS)} (default new,open,lines)")
+    p.add_argument("--steps", default="new,outcomes", help=f"comma list of {', '.join(STEPS)} (default new,outcomes)")
+    p.add_argument("--line-pages", action="store_true", help="ask for the pages of lines after the first 100. The site only gives them inside a browser session: it answers a redirect here")
     p.add_argument("--delay", type=float, default=float(os.getenv("RUPE_REQUEST_DELAY", DEFAULT_DELAY)), help="seconds between requests (default 5, at least 3)")
     p.add_argument("--max-requests", type=int, help="stop after this many requests (exit status 5)")
     p.add_argument("--max-gb", type=float, default=20, help="stop when the raw directory is over this size")
