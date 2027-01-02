@@ -199,6 +199,8 @@ def test_each_supplier_of_a_purchase_has_its_amount(database):
     ("select publicacion_id, proveedor, sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id, proveedor_id", False),
     ("select publicacion_id, count(distinct proveedor), sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id", False),
     ("select publicacion_id, sum(monto_sin_impuestos) from v_adjudicaciones where proveedor like '%A%' group by publicacion_id", False),
+    ("select publicacion_id, sum(monto_sin_impuestos) from v_adjudicaciones where proveedor != 'X' group by publicacion_id", False),
+    ("select publicacion_id, coalesce(proveedor, '') as quien from v_adjudicaciones group by publicacion_id", True),
     ("select publicacion_id, proveedor from v_adjudicaciones", False)])
 def test_one_name_for_several_suppliers(database, statement, several):
     result = sql(statement)
@@ -210,7 +212,8 @@ def test_one_name_for_several_suppliers(database, statement, several):
 
 @pytest.mark.parametrize("statement, silent", [
     ("select count(*), sum(monto_dudoso) as lineas_dudosas from v_adjudicaciones where es_venta = 0 and monto_dudoso = 0", True),
-    ("select count(*) from v_adjudicaciones a where a.monto_dudoso=0", True),
+    ("select count(*) from v_adjudicaciones a where a.monto_dudoso=0", True), ("select count(*) from v_adjudicaciones where monto_dudoso != 1", True),
+    ("select sum(monto_dudoso), sum(monto_sin_impuestos) filter (where monto_dudoso = 0) from v_adjudicaciones", False),
     ("select sum(case when monto_dudoso = 0 then monto_sin_impuestos end), sum(monto_dudoso) from v_adjudicaciones where es_venta = 0", False),
     ("select sum(case when es_venta = 0 and monto_dudoso = 0 then case when anio > 1 then 1 end end) from v_adjudicaciones", False),
     ("select count(*) from v_adjudicaciones", False)])
@@ -224,7 +227,7 @@ def test_a_known_rut_without_rows_is_final(database):
     database.commit()
     query = "select rut, count(*) as n from v_adjudicaciones where rut in (select value from json_each(?)) group by rut"
     result = sql(query, params=['["219999990016", "219999990099", "219999990040"]'])
-    assert result["ruts_sin_filas"] == [{"rut": "219999990099", "nombre": "FIDEICOMISO IMAGINARIO", "rut_en_registro": 1, "adjudicaciones_en_total": 0}]
+    assert result["ruts_sin_filas"] == [{"rut": "219999990099", "nombre": "FIDEICOMISO IMAGINARIO", "rut_en_registro": True, "adjudicaciones_en_total": 0}]
     assert "final" in result["note"] and "RUT 219999990040: in no table" in result["note"]
     assert "ruts_sin_filas" not in sql(query, params=['["219999990016"]'])
     assert "ruts_sin_filas" not in sql(query + " limit 1", params=['["219999990016", "219999990099"]'])      # the limit may have left it out

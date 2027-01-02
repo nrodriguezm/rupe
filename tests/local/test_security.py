@@ -213,6 +213,10 @@ def test_the_copy_holds_no_rut_of_a_possible_person(database, sole_proprietor, t
     # in a list with others, only the unknown one is named; a known RUT without rows is given as known
     listed = sql("select rut, count(*) from v_adjudicaciones where rut in (select value from json_each(?)) group by rut", params=[json.dumps([COMPANY_RUT, PERSON_RUT])])
     assert listed["row_count"] == 1 and PERSON_RUT in listed["note"] and COMPANY_RUT not in listed["note"]
+    monkeypatch.undo()        # the whole database says of a possible person the same as the copy
+    monkeypatch.setattr(settings, "DB_PATH", tmp_path / "rupe.db")
+    whole = sql(f"select 1 from v_adjudicaciones where rut = '{PERSON_RUT}' and anio = 1999")
+    assert "ruts_sin_filas" not in whole and "may be hidden" in whole["note"]
     known = sql(f"select 1 from v_adjudicaciones where rut = '{COMPANY_RUT}' and anio = 1999")
     assert [r["rut"] for r in known["ruts_sin_filas"]] == [COMPANY_RUT] and "hidden: " not in known["note"]
 

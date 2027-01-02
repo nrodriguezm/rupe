@@ -246,37 +246,33 @@ def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError
     return ToolError("sqlite_error", message, hint)
 
 
-def _unknown_ruts(conn, text: str) -> list[str]:
-    """The RUTs of a query that neither the suppliers nor the register have: that no row has them proves nothing."""
-    asked = list(dict.fromkeys(re.findall(r"(?<!\d)\d{12}(?!\d)", text)))[:SQL_LIST_RUTS]
+def _asked_ruts(conn, text: str) -> tuple[list[dict], list[str]]:
+    """The RUTs written in a query: those known here, and those that no table gives. One of a possible natural person is among the second, whatever the database."""
+    known, absent = [], []
     try:
-        return [r for r in asked if not conn.execute("select 1 from proveedores where rut = ? union all select 1 from rupe_registro where rut = ? limit 1", (r, r)).fetchone()]
+        for rut in list(dict.fromkeys(re.findall(r"(?<!\d)\d{12}(?!\d)", text)))[:SQL_LIST_RUTS]:
+            registered = conn.execute("select denominacion, posible_persona_fisica from rupe_registro where rut = ?", (rut,)).fetchone()
+            supplier = conn.execute("select nombre, posible_persona_fisica, n_adjudicaciones from proveedores where rut = ?", (rut,)).fetchone()
+            if (found := [row for row in (registered, supplier) if row]) and not any(row["posible_persona_fisica"] for row in found):
+                known.append({"rut": rut, "nombre": found[0][0], "rut_en_registro": registered is not None, "adjudicaciones_en_total": supplier["n_adjudicaciones"] if supplier else 0})
+            else:
+                absent.append(rut)
     except sqlite3.Error:            # no time left: the result is worth more than the note
-        return []
-
-
-def _without_rows(conn, text: str, shown: set) -> list[dict]:
-    """The RUTs of a query that are known here and have no row in its result: that they have none is the answer. A possible natural person is left out."""
-    asked = [r for r in dict.fromkeys(re.findall(r"(?<!\d)\d{12}(?!\d)", text)) if r not in shown][:SQL_LIST_RUTS]
-    try:
-        return [dict(row) for rut in asked for row in conn.execute(
-            "select ? as rut, coalesce(r.denominacion, p.nombre) as nombre, r.rut is not null as rut_en_registro, coalesce(p.n_adjudicaciones, 0) as adjudicaciones_en_total "
-            "from (select 1) left join (select * from proveedores where rut = ? and posible_persona_fisica = 0 limit 1) p on 1 "
-            "left join (select * from rupe_registro where rut = ? and posible_persona_fisica = 0 limit 1) r on 1 where p.id is not null or r.rut is not null", (rut, rut, rut))]
-    except sqlite3.Error:
-        return []
+        pass
+    return known, absent
 
 
 _CASE = re.compile(r"\bcase\b(?:(?!\bcase\b).)*?\bend\b", re.I | re.S)
 _GROUP_BY = re.compile(r"\bgroup\s+by\b(.*?)(?=\border\s+by\b|\bhaving\b|\blimit\b|\bgroup\s+by\b|\)|$)", re.I | re.S)
-_ONE_OF_SEVERAL = re.compile(r"\b(?:max|min)\s*\(\s*(?:\w+\.)?(?:proveedor|rut|posible_persona_fisica)\s*\)|(?<![(\w.])(?:\w+\.)?proveedor\b(?!\s*(?:like|not|in|is|=|<))", re.I)
+_ONE_OF_SEVERAL = re.compile(r"\b(?:max|min)\s*\(\s*(?:\w+\.)?(?:proveedor|rut|posible_persona_fisica)\s*\)|(?<![\w.])(?:\w+\.)?proveedor\b(?!\s*(?:like|not|in|is|glob|[=<>!]))", re.I)
 
 
 def _filters_dubious(sql: str) -> bool:
     """Does it leave the flagged lines out of everything, and not only of one sum (case when monto_dudoso = 0 ...)?"""
+    sql = re.sub(r"'[^']*'|\bfilter\s*\([^()]*\)", " ", sql, flags=re.I)
     while (shorter := _CASE.sub(" ", sql)) != sql:
         sql = shorter
-    return re.search(r"\bmonto_dudoso\s*(?:=\s*0|<>\s*1|<\s*1)", sql, re.I) is not None
+    return re.search(r"\bmonto_dudoso\s*(?:=\s*0|(?:<>|!=|<)\s*1)\b", sql, re.I) is not None
 
 
 def _takes_one_supplier(sql: str) -> bool:
@@ -299,13 +295,13 @@ def _by_supplier(conn, ids: list) -> list[dict]:
     ids = list(dict.fromkeys(i for i in ids if isinstance(i, str)))[:SQL_LIST_PURCHASES]
     try:
         rows = [dict(r) for r in conn.execute(
-            "select publicacion_id, case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as proveedor, posible_persona_fisica, "
+            "select case when posible_persona_fisica = 1 then 0 else proveedor_id end as quien, publicacion_id, case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as proveedor, posible_persona_fisica, "
             f"count(distinct proveedor_id) as proveedores, moneda, {_AMOUNTS} from v_adjudicaciones where publicacion_id in ({_marks(ids)}) "
-            "group by publicacion_id, case when posible_persona_fisica = 1 then 0 else proveedor_id end, moneda order by publicacion_id, moneda, abs(sum(monto_sin_impuestos)) desc", ids)]
-        names: dict[str, set] = {}
+            "group by publicacion_id, quien, moneda order by publicacion_id, moneda, abs(sum(monto_sin_impuestos)) desc", ids)]
+        each: dict[str, set] = {}
         for row in rows:
-            names.setdefault(row["publicacion_id"], set()).add(row["proveedor"])
-        many = {row["publicacion_id"] for row in rows if row["proveedores"] > 1 or len(names[row["publicacion_id"]]) > 1}
+            each.setdefault(row["publicacion_id"], set()).add(row.pop("quien"))
+        many = {row["publicacion_id"] for row in rows if row["proveedores"] > 1 or len(each[row["publicacion_id"]]) > 1}
         return [row for row in rows if row["publicacion_id"] in many]
     except sqlite3.Error:
         return []
@@ -353,20 +349,22 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
         if "numero" in result["columns"] and any(row[result["columns"].index("numero")] is None for row in rows):
             notes.append(f"numero null = {_NO_NUMBER}, never with the number of another row")
         columns = result["columns"]
-        if absent := _unknown_ruts(conn, f"{sql} {params}") if not rows or "rut" in columns else []:
+        known, absent = _asked_ruts(conn, f"{sql} {params}") if not rows or "rut" in columns else ([], [])
+        if absent:
             notes.append(f"RUT {', '.join(absent)}: in no table. It may be hidden: {_HIDDEN_RUT}")
-        if not more and (not rows or "rut" in columns and not re.search(r"\blimit\b", sql, re.I)):      # a limit may have left them out
-            shown = {row[columns.index("rut")] for row in rows} if rows else set()
-            if known := _without_rows(conn, f"{sql} {params}", shown):
-                result["ruts_sin_filas"] = known
-                notes.append("ruts_sin_filas: RUTs that are known here and not hidden, and have no row with the filters of this query (adjudicaciones_en_total: their awards with any buyer and year). That is the answer, and final: do not look for them by name")
+        shown = {row[columns.index("rut")] for row in rows} if rows and known else set()
+        known = [k for k in known if k["rut"] not in shown]
+        if known and not more and not (rows and re.search(r"\blimit\b", sql, re.I)):      # a limit may have left them out
+            result["ruts_sin_filas"] = known
+            notes.append("ruts_sin_filas: RUTs that are known here and not hidden, and have no row with the filters of this query (adjudicaciones_en_total: their awards with any buyer and year). "
+                         "That is the answer, and final: do not look for them by name")
         if _filters_dubious(sql):
             notes.append(_NO_DUBIOUS_HERE)
         if rows and "publicacion_id" in columns and _takes_one_supplier(sql):
             if several := _by_supplier(conn, [row[columns.index("publicacion_id")] for row in rows]):
                 result["proveedores_por_publicacion"] = several[:SUBLIST_MAX]
-                notes.append("some of these purchases have several suppliers, and the query shows one name or flag for the amount of all: take names and amounts from "
-                             "proveedores_por_publicacion (without taxes, every line of the purchase)" + (", which is cut" if len(several) > SUBLIST_MAX else ""))
+                notes.append("some of these purchases have several suppliers: take each name with its own amount from proveedores_por_publicacion (without taxes, every line of the purchase), "
+                             "never one name with the amount of all" + (f". It is CUT: only the first {SQL_LIST_PURCHASES} purchases and {SUBLIST_MAX} rows were looked at" if len(several) > SUBLIST_MAX or len({row[columns.index("publicacion_id")] for row in rows}) > SQL_LIST_PURCHASES else ""))
         if notes:
             result["note"] = ". ".join(notes)
         return result
@@ -731,7 +729,7 @@ def find_supplier(text: str, limit: int = 20, *, db_path=None) -> dict:
         out = {"count": len(found), "total": len(every), "suppliers": found}
         if len(every) > len(found):
             out["note"] = _cut("suppliers", len(found), len(every), ", those with most purchases first") + "Give more words of the name, or raise limit"
-        if not found and normalize_rut(text) and (known := [r for r in _registered(conn, text, None) if not r["posible_persona_fisica"]]):
+        if not found and _LIKE_A_RUT.fullmatch(text) and normalize_rut(text) and (known := [r for r in _registered(conn, text, None) if not r["posible_persona_fisica"]]):
             out |= {"rut_en_registro": True, "registro": known[0], "hint": f"this RUT is in the register and {_FINAL}"}
         elif not found:
             out["hint"] = f"no supplier that won or took part has this RUT, or it is hidden: {_HIDDEN_RUT}" if normalize_rut(text) else (
@@ -763,7 +761,7 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
                               f"from v_adjudicaciones where {cond} group by inciso_norm, moneda order by 3 desc, 4 desc limit 20", params)
         buyers_total = _pop_total(buyers_)
         if not awards and not none:
-            none = {"sin_adjudicaciones_con_estos_filtros": "This supplier is known and has awards, but none with this buyer and these dates. That is final: do not look for it by name"}
+            none = {"sin_adjudicaciones_con_estos_filtros": "This supplier is known and has awards, but none with this buyer and these dates (what it bought or rented from the state is not counted here). That is final: do not look for it by name"}
         cut = (_cut("awards", len(awards), awards_total, " purchases, newest first (one in two currencies counts twice): do not rank, count or describe everything from it; the largest of each currency are in largest")
                + _cut("buyers", len(buyers_), buyers_total, " rows, one for each buyer and currency"))
         return {
@@ -794,14 +792,14 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
                           f"select proveedor_id, proveedor, rut, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS} from v_adjudicaciones "
                           f"where {full} and posible_persona_fisica = 0 group by proveedor_id, moneda)) where puesto <= ? order by moneda, puesto",
                     [*params2, _limit(limit)])
-        suppliers_total = {row["moneda"]: row["de"] for row in top}
+        suppliers_total = {row["moneda"] or "sin moneda": row["de"] for row in top}
         for row in top:
             del row["puesto"], row["de"]
         first, largest, largest_total = _purchases(conn, "fuente, tipo_procedimiento, inciso, unidad_ejecutora, cuadra", full, params2, "total_sin_impuestos desc", 10)
         matched_total = _pop_total(matched)
         cut = (_cut("buyer_matches", len(matched), matched_total, " units")
-               + "".join(_cut(f"top_suppliers_by_currency in {m}", sum(r["moneda"] == m for r in top), n, " suppliers, the largest first, natural persons apart") for m, n in suppliers_total.items())
-               + _cut("largest_awards", len(first), largest_total, " purchases, ordered by the bare number whatever the currency: those of each currency are in largest"))
+               + "".join(_cut(f"top_suppliers_by_currency in {m}", sum((r["moneda"] or "sin moneda") == m for r in top), n, " suppliers, the largest first, natural persons apart") for m, n in suppliers_total.items())
+               + _cut("largest_awards", len(first), largest_total, " purchases (one in two currencies counts twice), ordered by the bare number whatever the currency: those of each currency are in largest"))
         people = _rows(conn, f"select '(personas físicas)' proveedor, moneda, count(distinct proveedor_id) proveedores, count(distinct publicacion_id) "
                              f"publicaciones, {_TOTALS} from v_adjudicaciones where {full} and posible_persona_fisica = 1 group by moneda", params2)
         return {
