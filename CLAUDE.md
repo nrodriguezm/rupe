@@ -5,7 +5,7 @@ Guidance for agents working in this repo. [README.md](README.md) has the command
 ## Rules
 
 - The live code is the `rupe/` package: SQLite, no Supabase. Tests: `uv run pytest` (`tests/local`, invented data only).
-- Public repo: no secrets, no C.I. numbers or RUTs of persons, no names of private individuals, no home directories, in code, tests, docs or commits.
+- Public repo: no secrets, no C.I. numbers or RUTs of persons, and no new names of private individuals, in code, tests, docs or commits.
 - Do not request anything from government sites without the owner's approval (`docs/plan.md`). `rupe collect` only prints a plan; never add
   `--start`, nor start the service `rupe-collect`, without it.
 - Two sources (pages of the site, ARCE's yearly files) are joined in `compras` and `v_adjudicaciones`. Never add the tables of one to the other's.
