@@ -228,31 +228,40 @@ def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_pa
     """A 'RUT' of another length, documents that are not a C.I., a RUT without its first zero, C.I. numbers in addresses, the locality, and the files' lines."""
     database.executemany("insert into documentos_personales (tipo_doc, numero) values (?, ?)", [("PASAPORTE", "AB-123456"), ("NIE", "700000000017"), ("GENERICO", COMPANY_RUT)])
     database.execute("insert into proveedores (tipo_doc, doc, nombre, posible_persona_fisica) values ('RUT', '2134567899', 'ROJAS INEXISTENTE EVA', 1)")
+    database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'ROJAS INEXISTENTE EVA')")       # else `suppliers.build` drops it
     database.execute("insert into proveedores (tipo_doc, doc, nombre) values ('EMPRESA_EXTRANJERA', 'AB 123456', 'FAKE INC')")
-    zero, text = "012345670014", "PASAPORTE AB123456, NIE 700000000017, RUT 12345670014 Y 21/999999/0032, EMPRESA 219999990016"
+    database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'FAKE INC')")
+    zero, text = "012345670014", "PASAPORTE AB123456 O AB 123456, DOC_AB_123456.PDF, 2134567899, NIE 700000000017, RUT 12345670014 Y 21/999999/0032, EMPRESA 219999990016"
     database.execute("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, localidad) "
                      "values ('URUGUAY', 'RUT', ?, ?, 'DIAZ INEXISTENTE LUZ', 'DIAZ INEXISTENTE LUZ', 1, 'VILLA FICTICIA')", (zero, zero))
     database.execute("insert into ocds_resultados (publicacion_id, release_id, archivo_anio, paquete, fecha, anio, estado, n_items) values ('900088', 'r', 2024, 'p', '2024-03-01', 2024, 'adjudicada', 1)")
     database.execute("insert into ocds_adjudicaciones (publicacion_id, orden, descripcion, proveedor_id, proveedor_rut, proveedor_nombre, cantidad, monto_sin_impuestos, moneda) "
                      "values ('900088', 1, ?, ?, ?, 'GOMEZ INEXISTENTE PEDRO', 1, 10, 'UYU')", (text, sole_proprietor, PERSON_RUT))
     database.execute("insert into adjuntos (publicacion_id, tipo, url, nombre) values ('900001', 'pliego', '/Pliegos/ci 1.234.567-8/x_1234567.pdf', 'x_1234567.pdf')")
+    database.execute("update rupe_registro set localidad = 'PUEBLO IMAGINARIO' where rut = ?", (COMPANY_RUT,))
+    nameless = database.execute("insert into proveedores (tipo_doc, doc, rut, rut_valido) values ('RUT', ?, ?, 1) returning id", (zero, zero)).fetchone()[0]
+    database.execute("insert into ocds_adjudicaciones (publicacion_id, orden, proveedor_id, proveedor_rut) values ('900088', 2, ?, ?), ('900088', 3, null, null)", (nameless, zero))
     suppliers.build(database)
     database.execute("update publicaciones_fts set items = ?", (text,))
     database.commit()
     full = call_tool("rupe_get_publication", {"publicacion_id": "900088"})
-    assert full["awards"][0]["rut"] is None and full["awards"][0]["proveedor"] == "GOMEZ INEXISTENTE PEDRO"
+    assert [a["rut"] for a in full["awards"]] == [None] * 3 and full["awards"][0]["proveedor"] == "GOMEZ INEXISTENTE PEDRO"
     assert full["oferentes_conocidos"] is False                      # of a yearly file, without an i
+    for tool, arguments in (("rupe_find_supplier", {"text": PERSON_RUT}), ("rupe_supplier_awards", {"rut": PERSON_RUT}), ("rupe_supplier_awards", {"proveedor_id": nameless})):
+        found = call_tool(tool, arguments)
+        assert (found.get("supplier") or found["suppliers"][0])["rut"] is None
     target = tmp_path / "public" / "rupe.db"
     publish.publish(settings.DB_PATH, target)
     data = target.read_bytes()
-    for number in ("AB123456", "AB 123456", "700000000017", "2134567899", "12345670014", "21/999999/0032", PERSON_RUT, "1.234.567-8", "VILLA FICTICIA"):
+    assert b"PUEBLO IMAGINARIO" in data                              # of a company
+    for number in ("AB123456", "AB 123456", "AB_123456", "700000000017", "2134567899", "12345670014", "21/999999/0032", PERSON_RUT, "1.234.567-8", "VILLA FICTICIA"):
         assert number.encode() not in data, number
     monkeypatch.setattr(settings, "DB_PATH", target)
     for table in core.PUBLIC_FTS:
         found = [sql(f"select count(*) from {table} where {table} match ?", params=[word])["rows"][0][0] for word in ("empresa", COMPANY_RUT, "700000000017", "12345670014")]
         assert found[0] and found[1] and found[2:] == [0, 0], table
     assert sql("select url, nombre from adjuntos where tipo = 'pliego'")["rows"] == [[f"/Pliegos/C.I. {privacy.MASK}/x_1234567.pdf", "x_1234567.pdf"]]
-    assert sql("select count(*) from ocds_adjudicaciones where proveedor_rut is null")["rows"] == [[1]]
+    assert sql("select count(*) from ocds_adjudicaciones where proveedor_rut is null")["rows"] == [[3]]
     assert "hidden" in call_tool("rupe_supplier_awards", {"name": PERSON_RUT})["error"]["message"]
 
 
@@ -292,6 +301,8 @@ def test_masking_of_names_and_addresses():
     assert privacy.mask_text("9.999.999", known) == privacy.MASK                                   # without its check digit
     for name in ("cv_99999999.pdf", "cv-9.999.999-9.pdf", "9_999_999_9.pdf"):
         assert privacy.mask_address(f"/Resoluciones/{name}", known).count(privacy.MASK) == 1
+    assert privacy.mask_address("/Pliegos/99999999/acta.pdf", known) == f"/Pliegos/{privacy.MASK}/acta.pdf"
+    assert publish._mask_documents("lote 123456 AB, AB-123456, AB  123456, AB, 123456", frozenset({"AB123456"})) == f"lote 123456 AB, {privacy.MASK}, {privacy.MASK}, AB, 123456"
     assert privacy.mask_address("/Resoluciones/acta_1234567.pdf", known) == "/Resoluciones/acta_1234567.pdf"
 
 

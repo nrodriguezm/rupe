@@ -76,7 +76,7 @@ loaded), locality, department, status. The file does not say what kind of number
 | `EXTRANJERO` | any other country, companies and individuals | 1,245 |
 | `OTRO` | Uruguay, 9 digits, unknown | 12 |
 
-- Only the RUT is readable. Every other number is in `documentos_personales`, and `identificacion` has an opaque reference.
+- Only the RUT of organisations is readable in the served copy. Every other number is in `documentos_personales`, and `identificacion` has an opaque reference.
 - Status: `ACTIVO`, `EN INGRESO` (registration started, not finished), `BAJA DGI` (closed at the tax office), `BAJA VOLUNTARIA`. It is the status in the
   month of the file, not on the date of an award.
 - Many RUTs belong to individuals trading under their own name: `posible_persona_fisica = 1`, by the same rule as in the awards.
