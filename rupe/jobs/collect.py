@@ -97,8 +97,11 @@ class Collector:
         """Publications stored with only some of their pages of lines, and how many pages are missing."""
         mine = {r[0]: r for r in self.state.execute("select id, sum(estado = 'ok') as ok, max(estado = 'ausente' or estado = 'ilegible' and relecturas >= ?) as given_up, "
                                                     "max(estado = 'ilegible' and relecturas < ?) as retry from paginas where tipo = 'items' group by id", (MAX_UNREADABLE,) * 2)}
+        # the first page is asked for again too: not if it is gone, and once a week if it cannot be read
+        week_ago = (self.now() - timedelta(days=7)).strftime(UTC_FORMAT)
+        no_page = {r[0] for r in self.state.execute("select id from paginas where tipo = 'detalle' and (estado = 'ausente' or estado = 'ilegible' and pedida_en > ?)", (week_ago,))}
         return [(r["id"], r["n"]) for r in self.db.execute("select id, paginas_items, paginas_items - paginas_capturadas as n from publicaciones where n > 0")
-                if not (own := mine.get(r["id"])) or own["retry"] or not own["given_up"] and own["ok"] < r["paginas_items"] - 1]
+                if r["id"] not in no_page and (not (own := mine.get(r["id"])) or own["retry"] or not own["given_up"] and own["ok"] < r["paginas_items"] - 1)]
 
     def extensions(self) -> list[str]:
         done = {r[0] for r in self.state.execute("select id from paginas where tipo = 'ampliacion'")}
@@ -232,6 +235,7 @@ class Collector:
             if tipo == "detalle":
                 if "sha256" in done:         # it changed: the pages that it links again, and the others only if those still lead to them
                     self.state.execute("delete from paginas where tipo = 'items' and id = ? and pagina > ?", (id_, pages))
+                    self.state.execute("update paginas set relecturas = 0 where tipo = 'items' and id = ?", (id_,))
                 again = self.state.execute("select pagina from paginas where tipo = 'items' and id = ? and (? or estado = 'ilegible' and relecturas < ?)",
                                            (id_, "sha256" in done, MAX_UNREADABLE)).fetchall()
                 for (n,) in again:

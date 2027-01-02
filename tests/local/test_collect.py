@@ -353,7 +353,7 @@ def test_a_page_of_lines_that_failed_is_asked_for_again_but_not_for_ever(setup, 
     assert setup("--steps", "lines") == 0 and _captured(database) == (3, 3)
     asked = len(site.log)
     assert setup("--steps", "lines") == 0 and not [p for p in site.log[asked:] if "900011" in p]
-    # never readable: three times and no more
+    # never readable: three times and no more, until its publication changes
     database.execute("update publicaciones set paginas_items = 4 where id = '900011'")
     database.commit()
     site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", pagination=LINKS + LINKS.replace("/3", "/4").replace("3<", "4<"))
@@ -361,6 +361,12 @@ def test_a_page_of_lines_that_failed_is_asked_for_again_but_not_for_ever(setup, 
     for _ in range(5):
         assert setup("--steps", "lines") == 0
     assert site.log.count(MORE.format(4)) == 3
+    site.pages["/consultas/detalle/id/900011"] = site.pages["/consultas/detalle/id/900011"].replace(b"10:00hs", b"10:01hs")
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "19/12/2030 10:00"))
+    setup.moment["now"] = NOW + timedelta(days=1)
+    for steps in ("new", "lines", "lines", "lines"):
+        assert setup("--steps", steps) == 0
+    assert site.log.count(MORE.format(4)) == 6
 
 
 def test_pages_that_the_first_one_does_not_link(setup, site, database, tmp_path):
@@ -407,6 +413,21 @@ def test_an_earlier_page_that_failed_and_a_publication_that_shrinks(setup, site,
     setup.moment["now"] = NOW + timedelta(days=1)
     asked = len(site.log)
     assert setup("--steps", "new") == 0 and not [p for p in site.log[asked:] if "/items/" in p] and _captured(database) == (1, 1)
+
+
+@pytest.mark.parametrize("answer, later", [((404, {}, b""), 0), (b"<html><body>nothing</body></html>", 1)])
+def test_lines_of_a_publication_whose_page_is_gone_are_not_asked_for_every_day(setup, site, database, answer, later):
+    _many_lines(site)
+    site.pages[MORE.format(2)] = b"<html><body>nothing</body></html>"
+    assert setup("--steps", "new") == 0 and _captured(database) == (3, 1)
+    site.pages["/consultas/detalle/id/900011"] = answer
+    counts = []
+    for days in (0, 1, 2, 9):
+        setup.moment["now"] = NOW + timedelta(days=days)
+        asked = len(site.log)
+        assert setup("--steps", "lines") == 0
+        counts.append(len([p for p in site.log[asked:] if "900011" in p]))
+    assert counts == [1, 0, 0, later]
 
 
 def test_missing_lines_of_old_captures_and_extensions(setup, site, database, tmp_path):
