@@ -2,7 +2,7 @@
 
 ## 1. Which source answers what
 
-- **rupe** (this file, tools `rupe_*`): purchases on Compras Estatales by **any** state buyer (ministries, UTE, intendencias ...): calls, awards, suppliers, prices. And the RUPE register of suppliers.
+- **rupe** (this file, tools `rupe_*`): purchases on Compras Estatales by **any** state buyer: calls, awards, suppliers, prices. And the RUPE register of suppliers.
 - **resoluciones** (the other source): acts of the **Intendencia de Montevideo** (IMM) only.
 
 | Question | Source |
@@ -14,9 +14,9 @@
 | "Todo sobre X y la Intendencia" | both: purchases from rupe (count and total of all years, example 2), the rest from resoluciones |
 | An IMM tender or award by its tender number (P..., A..., D..., E...) | both: example 3 |
 | How much the IMM awarded to X, no source named | resoluciones first (complete for 2026), then rupe, each labelled |
-| A resolution by its number (4873/26) | resoluciones only: no `rupe_*` call |
+| A resolution by its number | resoluciones only: no `rupe_*` call |
 
-An award can be in both sources: **never add amounts of one to the other.** Give each with its source; if they differ (taxes, extensions, even the supplier), report it, do not choose.
+An award can be in both: **never add amounts of one to the other.** Give each with its source; if they differ, report it, do not choose.
 
 ## 2. Joining the two
 
@@ -34,7 +34,7 @@ An award can be in both sources: **never add amounts of one to the other.** Give
   - `v_adjudicaciones` there has `empresa, rut, actor_rut, licitacion, numero, fecha, monto, moneda, source_url`: filter a company by `actor_rut` (most awards print no RUT).
 - **The IMM as a buyer here**: `inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO'`. IMM totals and rankings: always SQL with both filters. The first alone, `rupe_buyer_awards` and `buyer` take in the Junta Departamental too (1 % of the money).
 - **Tender number**: `licitacion = 'P183924'` there is `numero = 'P183924/2026'` here: search `numero like 'P183924/%'` with the IMM filter. P = licitación pública, A = abreviada, D = compra directa, E = excepción. Three of four have no `numero` here.
-- `numero_resolucion` of `rupe_get_publication` is not a number of resoluciones: do not cite or search it there.
+- `numero_resolucion` of `rupe_get_publication` is not a number of resoluciones: do not search it there.
 
 ## 3. What is covered: say it in the answer
 
@@ -48,14 +48,14 @@ An award can be in both sources: **never add amounts of one to the other.** Give
 
 ## 4. Tools and calls
 
-Six tools. About 16 calls per message for both sources together: plan 1-3 here, 3-6 with both. On a tool error follow its `hint` and retry once.
+Six tools. About 16 calls per message, both sources together: plan 1-3 here, 3-6 with both. On a tool error follow its `hint` and retry once.
 
 | Tool | Use |
 |---|---|
 | `rupe_find_supplier(text)` | name to RUT. Only suppliers that won or took part. 0 results: trade names are absent (Conaprole): try a word of the legal name, then the register |
-| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, `largest` purchases, and the latest: `awards_returned` of `awards_total` |
+| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | "¿cuánto le vendió X al Estado?": this, not SQL (to the IMM: example 2). `totals_all_years`, buyers, `largest` purchases, and the latest: `awards_returned` of `awards_total` |
 | `rupe_buyer_awards(buyer, date_from, date_to, limit)` | one buyer: totals, top suppliers, largest purchases (`limit` 5 is enough) |
-| `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: total and examples with link. For awards use `clase` `resultado`, not `estado` (an exact value: `adjudicada` leaves out the pages and all 2026) |
+| `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: `total`, its parts (`total_por_estado`) and examples with link, not the largest. For awards use `clase` `resultado`, not `estado` (`adjudicada` leaves out the pages and 2026) |
 | `rupe_get_publication(publicacion_id)` | one purchase: lines, amount of each supplier (`suppliers`), attachments, and its extensions already counted and added: `related_totals` (with taxes), `extensions_totals` (without). Final: copy one |
 | `rupe_sql_query(sql, params, max_rows)` | everything else; best for a figure |
 
@@ -63,7 +63,7 @@ Six tools. About 16 calls per message for both sources together: plan 1-3 here, 
 
 In the two tools of awards the number of purchases is `publicaciones_distintas`, unless a row has `lineas_dudosas > 0`: then its figures `_sin_dudosas`; their rankings include flagged lines. The `publicaciones` of each currency repeat a purchase made in two.
 
-Several companies or purchases: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string: a JSON list of strings), never a call for each.
+Several companies or purchases: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string, a JSON list), never a call for each.
 
 ## 5. Data
 
@@ -103,18 +103,18 @@ Also:
 
 ## 6. Citing a purchase
 
-- Identifier: **`publicación <id>`**, with the `publicacion_id` exactly as returned (`publicación i473104`, `publicación 1331596`).
+- Identifier: **`publicación <id>`**, with the `publicacion_id` exactly as returned.
 - Link: the **`source_url` of the same row**, right after the identifier: `publicación i473104 (https://www.comprasestatales.gub.uy/consultas/detalle/id/i473104)`. Copy it from a result; do not build it. Every publication cited gets both, so select `publicacion_id` and `source_url` in every query that lists purchases or ids.
 - `numero` never goes alone: `1/2025` belongs to 199 buyers. Write "Licitación Abreviada A153525/2024 de la IMM, publicación i437332 (link)".
 - Attachments: only `attachments[].url` of `rupe_get_publication`.
 - For a total, cite two or three of its largest purchases; name a supplier, and its amount, only from rows grouped by `proveedor_id`; never `max(proveedor)` nor `max(posible_persona_fisica)`.
 
-## 7. Examples (run on the live server)
+## 7. Examples
 
-**1. ¿Quiénes son los mayores proveedores de la Intendencia de Montevideo en 2025?** For dollars, `'USD'`; a second query for two or three purchases to cite.
+**1. ¿Quiénes son los mayores proveedores de la Intendencia de Montevideo en 2025?** `total_general`: all suppliers. For dollars, `'USD'`; a second query for purchases to cite.
 ```sql
 select case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut,
-  count(distinct publicacion_id) as n_compras, count(distinct proveedor_id) as n_proveedores, round(sum(monto_sin_impuestos)) as total
+  count(distinct publicacion_id) as n_compras, count(distinct proveedor_id) as n_proveedores, round(sum(monto_sin_impuestos)) as total, round(sum(sum(monto_sin_impuestos)) over ()) as total_general
 from v_adjudicaciones
 where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0
 group by case when posible_persona_fisica = 1 then 0 else proveedor_id end order by total desc limit 11
@@ -138,7 +138,7 @@ from c left join (select * from v_adjudicaciones where publicacion_id in (select
 ```
 The award is in resoluciones: `select numero, fecha, resultado, actor_ranking, monto, moneda, source_url from v_actos where licitacion = 'P183924' order by fecha`.
 
-**4. ¿Cuánto compró el Estado por año?** 2023 and 2026: as in section 3; 2024 goes with and without i410825.
+**4. ¿Cuánto compró el Estado por año?** 2023 and 2026: as in section 3; 2024 with and without i410825. Purchases to cite: one query for each year.
 ```sql
 select anio, moneda, count(distinct case when monto_dudoso = 0 then publicacion_id end) as compras, round(sum(case when monto_dudoso = 0 then monto_sin_impuestos end)) as total,
   sum(monto_dudoso) as lineas_dudosas, round(sum(case when monto_dudoso = 0 and publicacion_id <> 'i410825' then monto_sin_impuestos end)) as sin_i410825
