@@ -221,10 +221,14 @@ def test_one_noisy_spelling_does_not_make_a_company(database, sole_proprietor):
     database.execute("update rupe_registro set posible_persona_fisica = 0")          # loaded under an older rule
     nameless = database.execute("insert into proveedores (tipo_doc, doc, rut, rut_valido) values ('RUT', '219999990099', '219999990099', 1) returning id").fetchone()[0]
     database.execute("insert into participantes values ('i900003', ?, null)", (nameless,))
+    database.execute("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica) "
+                     "values ('URUGUAY', 'RUT', '219999990107', '219999990107', 'INVENTADA SA', 'INVENTADA SA', 0)")
+    company = database.execute("insert into proveedores (tipo_doc, doc, rut, rut_valido) values ('RUT', '219999990107', '219999990107', 1) returning id").fetchone()[0]
+    database.execute("insert into participantes values ('i900003', ?, null)", (company,))
     suppliers.build(database)
-    assert database.execute("select posible_persona_fisica from proveedores where id = ?", (nameless,)).fetchone()[0] == 1
+    assert [database.execute("select posible_persona_fisica from proveedores where id = ?", (i,)).fetchone()[0] for i in (nameless, company)] == [1, 0]
     assert database.execute("select posible_persona_fisica from proveedores where id = ?", (sole_proprietor,)).fetchone()[0] == 1
-    assert database.execute("select group_concat(posible_persona_fisica, '') from (select * from rupe_registro order by rut)").fetchone()[0] == "011"
+    assert database.execute("select group_concat(posible_persona_fisica, '') from (select * from rupe_registro order by rut)").fetchone()[0] == "0110"
 
 
 def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_path, monkeypatch):
@@ -236,6 +240,9 @@ def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_pa
     database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'FAKE INC')")
     database.execute("insert into proveedores (tipo_doc, doc, nombre) values ('TESORERIA', 'FAKE-AB-123456', 'FAKE LLC')")
     database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'FAKE LLC')")
+    for kind, doc in (("EMPRESA_EXTRANJERA", "20-55555555-3"), ("TESORERIA", "1-99999999-0"), ("RUT", "3134567899"), ("EMPRESA_EXTRANJERA", "30-55555555-3")):
+        database.execute("insert into proveedores (tipo_doc, doc, nombre) values (?, ?, 'OTRA INEXISTENTE SA')", (kind, doc))
+        database.execute("insert into participantes values ('i900003', last_insert_rowid(), ?)", (None if kind == "RUT" else "OTRA INEXISTENTE SA",))
     zero, text = "012345670014", "PASAPORTE AB123456 O AB 123456, DOC_AB_123456.PDF, 2134567899, NIE 700000000017, RUT 12345670014 Y 21/999999/0032, rut_21_999999_0032.pdf, EMPRESA 219999990016"
     database.execute("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, localidad) "
                      "values ('URUGUAY', 'RUT', ?, ?, 'DIAZ INEXISTENTE LUZ', 'DIAZ INEXISTENTE LUZ', 1, 'VILLA FICTICIA')", (zero, zero))
@@ -258,8 +265,9 @@ def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_pa
     target = tmp_path / "public" / "rupe.db"
     publish.publish(settings.DB_PATH, target)
     data = target.read_bytes()
+    assert b"30-55555555-3" in data                                  # the CUIT of a company
     assert b"PUEBLO IMAGINARIO" in data                              # of a company
-    for number in ("AB123456", "AB 123456", "AB_123456", "700000000017", "2134567899", "12345670014", "21/999999/0032", "21_999999_0032", "FAKE-AB-123456", PERSON_RUT, "1.234.567-8", "VILLA FICTICIA"):
+    for number in ("AB123456", "AB 123456", "AB_123456", "700000000017", "2134567899", "12345670014", "21/999999/0032", "21_999999_0032", "FAKE-AB-123456", "20-55555555-3", "1-99999999-0", "3134567899", PERSON_RUT, "1.234.567-8", "VILLA FICTICIA"):
         assert number.encode() not in data, number
     monkeypatch.setattr(settings, "DB_PATH", target)
     for table in core.PUBLIC_FTS:

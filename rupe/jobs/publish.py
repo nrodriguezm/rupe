@@ -104,7 +104,13 @@ def _redact(conn, known: frozenset, hidden: frozenset = frozenset(), others: fro
 
     for name, mask in (("rupe_mask", privacy.mask_text), ("rupe_mask_name", privacy.mask_name), ("rupe_mask_address", privacy.mask_address)):
         conn.create_function(name, 1, lambda v, mask=mask: mask(ruts(v), known) if isinstance(v, str) else v, deterministic=True)
-    conn.create_function("rupe_is_known", 1, lambda v: re.sub(r"\D", "", v or "") in known or _plain(v or "") in others or ruts(v or "") != (v or ""), deterministic=True)
+    def of_a_person(doc):
+        """The number, or one inside it: the Argentine CUIT of a person (20, 23, 24 or 27) is the identity number between two others."""
+        digits = re.sub(r"\D", "", doc := doc or "")
+        return (digits in known or any(digits[i:i + 8] in known for i in range(len(digits) - 7)) or bool(re.fullmatch(r"2[0347]\d{9}", digits))
+                or _plain(doc) in others or privacy.mask_address(ruts(doc), known) != doc)
+
+    conn.create_function("rupe_is_known", 1, of_a_person, deterministic=True)
     # An id of a supplier that is also the number of a person: hidden, and the row stays (the ids must remain different)
     changed = conn.execute("update proveedores set doc = 'oculto-' || id where (tipo_doc <> 'RUT' or rut is null) and doc not like 'oculto-%' and rupe_is_known(doc)").rowcount
     for table in sorted(core.PUBLIC_TABLES):
