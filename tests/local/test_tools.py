@@ -692,3 +692,42 @@ def test_the_coverage_is_one_sentence_with_its_gap(database):
     assert sql(count + "fecha >= ?", params=["2025-06-01"])["cobertura"] == f"Cobertura: 2025 completo; {partial}."
     assert sql("select rut, sum(monto_sin_impuestos) from v_adjudicaciones group by rut")["cobertura"] == whole          # a total that names no year
     assert "cobertura" not in sql("select count(*) from proveedores") and "cobertura" not in sql("select publicacion_id from v_adjudicaciones")
+
+
+@pytest.mark.parametrize("condition, params, years", [
+    ("fecha >= '2026-01-01' and fecha < '2026-03-01'", None, {2026}), ("proveedor_id = 2024", None, {2023, 2024, 2025, 2026}), ("anio = 2024 and fecha >= '2024-07-01'", None, {2024}),
+    ("not anio = 2024", None, {2023, 2024, 2025, 2026}), ("anio not in (2024)", None, {2023, 2024, 2025, 2026}), ("descripcion like '%2024%'", None, {2023, 2024, 2025, 2026}),
+    ("rut = ? and anio = ?", ["219999990016", 2025], {2025}), ("anio = :y", {"y": 2025}, {2025}), ("fecha between ? and ?", ["2024-02-01", "2025-02-01"], {2024, 2025}),
+    ("substr(fecha, 1, 4) = '2026'", None, {2026}), ("fecha like '2025%'", None, {2025}), ("numero = '1/2025'", None, {2023, 2024, 2025, 2026}), ("anio in (2024, 2025) group by rut having count(distinct anio) > 1", None, {2024, 2025}),
+    ("1 = 1 and sum(case when anio = 2024 then 1 end) > 0", None, {2023, 2024, 2025, 2026})])
+def test_the_years_that_a_query_takes_in(condition, params, years):
+    asked = core._in_query(f"select count(*) from v_adjudicaciones where {condition}", params)
+    assert {y for y in range(2023, 2027) if asked(y)} == years
+
+
+def test_no_tie_where_the_rows_are_no_ranking(database):
+    _many(database, 4)
+    database.execute("update adjudicaciones set precio_unitario = 900000 where publicacion_id = '800003'")
+    database.commit()
+    query = "select publicacion_id, moneda, count(*) as total_lineas, {0} as total from v_adjudicaciones where anio = 2025 group by publicacion_id, moneda order by {1} desc"
+    amount = "round(sum(monto_sin_impuestos), 2)"
+    assert sql(query.format(amount, amount))["empates"][0]["publicaciones"] == ["800000", "800003"]
+    assert "empates" not in sql(query.format(amount, "fecha"))
+
+
+@pytest.mark.parametrize("tail", ["and monto_dudoso = ?", "and not monto_dudoso and 0 = ?"])
+def test_flagged_lines_are_not_counted_where_a_filter_takes_them_out(database, tail):
+    _many(database, 2)
+    assert "lineas_dudosas_por_anio" not in sql(f"{YEARS} {tail} group by anio, moneda", params=[0])
+    assert "lineas_dudosas_por_anio" not in sql("select anio, moneda, sum(case when inciso_norm = 'X' then monto_sin_impuestos end) as t from v_adjudicaciones group by anio, moneda")
+    assert "lineas_dudosas_por_anio" in sql("select anio, moneda, sum(case when monto_dudoso = 0 then monto_sin_impuestos end) as t from v_adjudicaciones group by anio, moneda")
+
+
+def test_the_largest_awards_are_in_the_order_of_their_place(database):
+    _many(database, 4)
+    database.execute("update adjudicaciones set precio_unitario = 5e9 where publicacion_id = '800003'")
+    database.commit()
+    awards = [a for a in call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"})["largest_awards"] if a["moneda"] == "UYU"]
+    assert awards[0]["publicacion_id"] == "800003" and "puesto" not in awards[0]          # first by the flagged amount, which gives no place
+    places = [a["puesto"] for a in awards[1:]]
+    assert places == sorted(places)

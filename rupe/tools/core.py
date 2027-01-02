@@ -377,7 +377,11 @@ def _flagged_by_year(conn, sql: str, params) -> list[dict]:
     if not re.search(r"\bv_adjudicaciones\b", sql, re.I) or _filters_dubious(sql) or not _without_years(sql):
         return []
     parts = _BY_GROUP.fullmatch(_outline(sql))
-    if "?" in sql[parts.start("items"):parts.end("items")]:
+    items = sql[parts.start("items"):parts.end("items")]
+    conditions = " ".join([*_CASE.findall(items), *re.findall(r"\bfilter\s*\([^()]*\)", items, re.I)])
+    # filters on the flag would count none, and a figure with a condition of its own (one buyer) is not of every line
+    if ("?" in items or re.search(r"\bmonto_dudoso\b", sql[:parts.start("items")] + sql[parts.end("items"):], re.I) or re.search(r"\biif\s*\(", items, re.I)
+            or re.search(r"\b(?:inciso|unidad|proveedor|rut|descripcion|objeto|tipo_|es_venta|posible_|numero|fecha|estado|fuente)", conditions, re.I)):
         return []
     try:
         return _flagged_lines(conn.execute(f"{sql[:parts.end('head')]} anio, moneda, sum(monto_dudoso) as lineas_dudosas, round(sum(case when monto_dudoso = 1 then monto_sin_impuestos end), 2) as monto_lineas_dudosas "
@@ -386,18 +390,23 @@ def _flagged_by_year(conn, sql: str, params) -> list[dict]:
         return []
 
 
-_AMOUNT_COLUMN = re.compile(r"(?:total|monto|importe|suma)(?!.*(?:general|moneda|dudos))", re.I)
+_AMOUNT_COLUMN = re.compile(r"(?:total|monto|importe|suma|(?:round\s*\(\s*)?sum\s*\(\s*(?:\w+\.)?monto)(?!.*(?:general|moneda|dudos|l[ií]neas|items|proveedor|compras|publicacion|cantidad))", re.I)
 
 
 def _ties(sql: str, columns: list, rows: list) -> list[dict]:
     """Of a ranking of purchases: those of the same amount among the LARGEST of each currency. One of two equal ones was given as the only one."""
     amount = next((i for i, name in enumerate(columns) if _AMOUNT_COLUMN.match(name)), None)
-    if amount is None or "publicacion_id" not in columns or not re.search(r"\border\s+by\b[^()]*(?:\([^()]*\)[^()]*)*\bdesc\b", _unquoted(sql), re.I):
+    if amount is None or "publicacion_id" not in columns or not re.search(r"\border\s+by\b.*\bdesc\b", _unquoted(sql), re.I | re.S):
         return []
     pid, currency = columns.index("publicacion_id"), columns.index("moneda") if "moneda" in columns else None
     found: dict = {}
+    last: dict = {}
     for row in rows:
         if isinstance(row[amount], (int, float)) and row[amount]:
+            key = row[currency] if currency is not None else None
+            if row[amount] > last.get(key, row[amount]):          # in another order, by date: no ranking
+                return []
+            last[key] = row[amount]
             ids = found.setdefault(row[currency] if currency is not None else None, {}).setdefault(round(row[amount], 2), [])
             if row[pid] not in ids:
                 ids.append(row[pid])
@@ -812,21 +821,44 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
 
 # ---------------------------------------------------------------- helpers
 
+_YEAR = r"'?((?:19|20)\d\d)(?![\d.])(-\d\d-\d\d)?"
+_ABOUT_YEAR = r"\b(?:anio|fecha\w*)\b[^=<>!?:'a-z]{0,12}"
+
+
+def _bound(sql: str, params) -> str:
+    """The statement with its parameters written in it, to read its dates. Without its comments."""
+    sql = re.sub(r"--[^\n]*|/\*.*?\*/", " ", sql, flags=re.S)
+    if isinstance(params, dict):
+        return re.sub(r"(?<!:)[:@$](\w+)", lambda m: repr(str(params.get(m[1], ""))), sql)
+    values = iter(params or [])
+    return re.sub(r"'(?:[^']|'')*'|\?", lambda m: repr(str(next(values, ""))) if m[0] == "?" else m[0], sql)
+
+
 def _in_query(sql: str, params) -> Callable[[int], bool]:
-    """Does a query take in a year? One that names none takes in all; with > or < alone, those after or before too."""
-    text = re.sub(r"'[^']*/20\d\d'", " ", f"{sql} {params or ''}")
-    named = {int(y) for y in re.findall(r"(?<!\d)20[1-3]\d(?!\d)", text)}
-    column = r"\b(?:anio|fecha\w*)\b\W{0,3}?"
-    if not named or re.search(column + r"\s*(?:<>|!=|not\b)", text, re.I):
+    """Does a query take in a year? Read from its conditions on anio and fecha; with none, or with one that leaves a year out, all of them."""
+    text = _bound(sql, params)
+    while (shorter := _CASE.sub(" ", text)) != text:          # a condition of one figure is none of the query
+        text = shorter
+    text = re.sub(r"\bfilter\s*\([^()]*\)", " ", text, flags=re.I)
+    if re.search(_ABOUT_YEAR + r"\s*(?:<>|!=|not\b)|\bnot\s*\(?\s*(?:\w+\.)?(?:anio|fecha\w*)\b", text, re.I):
         return lambda year: True
-    between = re.search(column + r"\s*between\b", text, re.I)
-    low, high = between or re.search(column + r"\s*>", text, re.I), between or re.search(column + r"\s*<", text, re.I)
-    if not low and not high:
-        return named.__contains__
-    first, last = min(named), max(named)
-    first += re.search(r"\banio\b\s*>(?!=)", text, re.I) is not None                                  # anio > 2023 leaves 2023 out, and fecha < '2025-01-01' leaves 2025 out
-    last -= bool(re.search(r"\banio\b\s*<(?![=>])", text, re.I) or re.search(r"\bfecha\w*\s*<(?!=)", text, re.I) and f"{last}-01-01" in text)
-    return lambda year: (not low or year >= first) and (not high or year <= last)
+    exact, low, high = set(), [], []
+    for m in re.finditer(_ABOUT_YEAR + rf"(<=|>=|<|>|==?|\blike\b)\s*{_YEAR}", text, re.I):
+        year, whole = int(m[2]), m[3] is None
+        if m[1] in ("<", "<="):
+            high.append(year - (m[1] == "<" and (whole or m[3] == "-01-01")))
+        elif m[1] in (">", ">="):
+            low.append(year + (m[1] == ">" and whole))
+        else:
+            exact.add(year)
+    for m in re.finditer(_ABOUT_YEAR + rf"\bbetween\s+{_YEAR}'?\s+and\s+{_YEAR}", text, re.I):
+        low.append(int(m[1]))
+        high.append(int(m[3]))
+    for m in re.finditer(_ABOUT_YEAR + r"\bin\s*\(([^()]*)\)", text, re.I):
+        exact |= {int(y) for y in re.findall(r"(?<!\d)(?:19|20)\d\d(?!\d)", m[1])}
+    if exact:
+        return exact.__contains__
+    return lambda year: (not low or year >= min(low)) and (not high or year <= max(high))
 
 
 def _years_of(conn) -> tuple[list[int], dict]:
@@ -1057,7 +1089,8 @@ def _purchases(conn, columns: str, cond: str, params, order: str, limit: int, ra
         return {"puesto": p["puesto"]} | found[p["publicacion_id"], p["moneda"]] | ({"empate_con": ties} if ties else {})
 
     largest = sorted((p for p in places if p["puesto"] <= LARGEST), key=lambda p: (p["moneda"] or "", p["puesto"]))
-    listed = [placed(p) if ranked else found[p["publicacion_id"], p["moneda"]] for p in places if p["n"] <= limit]
+    # ordered with the flagged lines in: a purchase with one has its place only in `largest`
+    listed = [placed(p) if ranked and not found[p["publicacion_id"], p["moneda"]]["lineas_dudosas"] else found[p["publicacion_id"], p["moneda"]] for p in places if p["n"] <= limit]
     return listed, [_short(placed(p)) for p in largest], places[0]["de"] if places else 0
 
 
