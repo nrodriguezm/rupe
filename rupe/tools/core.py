@@ -1811,7 +1811,8 @@ def _coverage(conn, buyer: tuple[str, list] | None = None, dates: tuple = (None,
     # the + keeps to the index of the date: by that of the year, and with min() and max() together, it reads the whole table
     low, high = (conn.execute(f"select min(fecha) from (select fecha from compras where fecha is not null and +anio >= ? order by fecha {order} limit 1)", (present[0] if present else None,)).fetchone()[0] for order in ("asc", "desc"))
     first, last = (int(iso[:4]) if (iso := _iso(day, "date")) else None for day in dates)
-    out = {"frase": coverage_phrase(conn, present, files, lambda y: (first is None or y >= first) and (last is None or y <= last)), "fecha_min": low, "fecha_max": high, "anios_completos": [y for y, gaps in files.items() if not gaps]}
+    asked = lambda y, first=first, last=last: (first is None or y >= first) and (last is None or y <= last)    # noqa: E731
+    out = {"frase": coverage_phrase(conn, present, files, asked), "fecha_min": low, "fecha_max": high, "anios_completos": [y for y, gaps in files.items() if not gaps]}
     last = conn.execute("select max(fecha) from compras where clase = 'resultado'" + (f" and {buyer[0]}" if buyer else ""), buyer[1] if buyer else []).fetchone()[0]
     out["ultimo_resultado_del_comprador" if buyer else "ultimo_resultado"] = last
     partial = [y for y in present if y not in files]
@@ -1831,9 +1832,9 @@ def _coverage(conn, buyer: tuple[str, list] | None = None, dates: tuple = (None,
         out["anios_con_huecos"] = [{"anio": y, "sin_resultados": g, "frase": gap_phrase(y, g)} for y, g in gaps.items()]
         notes.append("; ".join(f'"{gap_phrase(y, g)}"' for y, g in gaps.items())
                      + " (ARCE's file lacks them): copy that phrase as it is, without other words for the dates. The totals of that year are a minimum: say so")
-    if every:
-        out["anios_parciales"] = every
-        notes.append("; ".join(f'"{p["frase"]}"' for p in every) + ": copy that phrase as it is")
+    if shown := [p for p in every if asked(p["anio"])]:          # a partial year outside the dates asked for says nothing of the answer
+        out["anios_parciales"] = shown
+        notes.append("; ".join(f'"{p["frase"]}"' for p in shown) + ": copy that phrase as it is")
         notes.append("resultados_hasta: until that day every outcome is here, extensions apart (null: of no month). Those after it are some, nearly all of purchases that had a published call: no total, count nor absence after that day is final. "
                      "no_incluye: what is never collected. llamados_listados_desde: the calls of before that day come from an earlier collection, not checked day by day. completitud_estimada: % of the outcomes of each month that is loaded, an estimate")
     done = [p["anio"] for p in every if p["estado"] == "completo"]
