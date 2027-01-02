@@ -52,8 +52,8 @@ Six tools. About 16 calls per message for both sources together: plan 1-3 here, 
 | Tool | Use |
 |---|---|
 | `rupe_find_supplier(text)` | name to RUT. Only suppliers that won or took part. 0 results: trade names are absent (Conaprole): try a word of the legal name, then the register |
-| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, latest purchases; `sin_adjudicaciones` when it is registered and won nothing. 12,000 characters |
-| `rupe_buyer_awards(buyer, date_from, date_to, limit)` | one buyer: totals, top suppliers, largest purchases. 21,000 characters; 15,000 with `limit` 5 |
+| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, latest purchases; `sin_adjudicaciones` when it is registered and won nothing. 19,000 characters |
+| `rupe_buyer_awards(buyer, date_from, date_to, limit)` | one buyer: totals, top suppliers, largest purchases. 25,000 characters; 15,000 with `limit` 5 |
 | `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: total and examples with link. For awards use `clase` `resultado`, not `estado` (an exact value: `adjudicada` leaves out the pages and all 2026). Its amounts are with taxes |
 | `rupe_get_publication(publicacion_id)` | one purchase: lines, attachments, and its extensions already counted and added: `related_totals` (with taxes), `extensions_totals` (without). They are final: copy one |
 | `rupe_sql_query(sql, params, max_rows)` | everything else; best for a figure. One SELECT, 10 s |

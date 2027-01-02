@@ -33,6 +33,7 @@ SQL_MAX_CELL_CHARS = 2000
 SQL_MAX_VALUE_BYTES = 200_000          # the longest text of the database has 32,000
 SQL_MAX_RESULT_CHARS = 1_000_000       # of one result, counted while it is read
 SQL_MAX_LENGTH = 20_000
+SQL_LIST_RUTS = 50                     # of a query, looked up for the note about hidden ones
 SQL_MAX_WORDS = 12                     # of a name to look for
 NORM_MAX_CHARS = 20_000
 SUBLIST_MAX = 200
@@ -241,6 +242,15 @@ def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError
     return ToolError("sqlite_error", message, hint)
 
 
+def _unknown_ruts(conn, text: str) -> list[str]:
+    """The RUTs of a query that neither the suppliers nor the register have: that no row has them proves nothing."""
+    asked = list(dict.fromkeys(re.findall(r"(?<!\d)\d{12}(?!\d)", text)))[:SQL_LIST_RUTS]
+    try:
+        return [r for r in asked if not conn.execute("select 1 from proveedores where rut = ? union all select 1 from rupe_registro where rut = ? limit 1", (r, r)).fetchone()]
+    except sqlite3.Error:            # no time left: the result is worth more than the note
+        return []
+
+
 def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s: float | None = None, db_path=None) -> dict:
     if not sql.strip():
         raise ToolError("invalid_arguments", "sql must be a non-empty string", _SQL_HINT)
@@ -282,8 +292,8 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             notes.append(f"only the first {max_rows} rows are returned and more exist: aggregate, or raise max_rows")
         if "numero" in result["columns"] and any(row[result["columns"].index("numero")] is None for row in rows):
             notes.append(f"numero null = {_NO_NUMBER}, never with the number of another row")
-        if not rows and re.search(r"(?<!\d)\d{12}(?!\d)", f"{sql} {params}"):
-            notes.append(f"no rows for a RUT: {_HIDDEN_RUT}")
+        if absent := _unknown_ruts(conn, f"{sql} {params}") if not rows or "rut" in result["columns"] else []:
+            notes.append(f"RUT {', '.join(absent)}: in no table. It may be hidden: {_HIDDEN_RUT}")
         if notes:
             result["note"] = ". ".join(notes)
         return result
