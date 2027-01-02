@@ -35,7 +35,8 @@ Before the yearly files, 273 RUTs had an award here and 144 by the Intendencia. 
 
 ## What the RUPE register can give to the other project (measured on 2027-01-01)
 
-Register of November 2026: 107,459 RUTs. Resolutions database: 2,823 distinct RUTs in `actores`.
+Register of November 2026: 107,459 RUTs. Resolutions database: 2,823 distinct RUTs in `actores`. This was measured earlier that day than the table above (3,518), with fewer resolutions
+loaded there.
 
 | Actors with RUT | distinct RUTs | in the register |
 |---|---|---|

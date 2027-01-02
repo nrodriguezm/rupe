@@ -240,6 +240,7 @@ def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_pa
     database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'FAKE INC')")
     database.execute("insert into proveedores (tipo_doc, doc, nombre) values ('TESORERIA', 'FAKE-AB-123456', 'FAKE LLC')")
     database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'FAKE LLC')")
+    database.execute("insert into adjuntos (publicacion_id, tipo, url, nombre) values ('900001', 'otro', '/Pliegos/RUT%20219999990032.pdf', 'pasaporte%20AB123456.pdf')")
     for kind, doc in (("EMPRESA_EXTRANJERA", "20-55555555-3"), ("TESORERIA", "1-99999999-0"), ("RUT", "3134567899"), ("EMPRESA_EXTRANJERA", "30-55555555-3")):
         database.execute("insert into proveedores (tipo_doc, doc, nombre) values (?, ?, 'OTRA INEXISTENTE SA')", (kind, doc))
         database.execute("insert into participantes values ('i900003', last_insert_rowid(), ?)", (None if kind == "RUT" else "OTRA INEXISTENTE SA",))
@@ -314,6 +315,10 @@ def test_masking_of_names_and_addresses():
     assert privacy.mask_text("9.999.999", known) == privacy.MASK                                   # without its check digit
     for name in ("cv_99999999.pdf", "cv-9.999.999-9.pdf", "9_999_999_9.pdf"):
         assert privacy.mask_address(f"/Resoluciones/{name}", known).count(privacy.MASK) == 1
+    for name in ("CI%201.234.567-8.pdf", "CV%2099999999.pdf", "ci_12345678.pdf", "cv_ci_1234567.pdf", "Cedula-12345678.pdf"):
+        assert privacy.MASK in privacy.mask_address(f"/Pliegos/{name}", known), name
+    for name in ("acta%20final_1234567.pdf", "oci_12345678.pdf", "ci_2024.pdf"):
+        assert privacy.mask_address(f"/Pliegos/{name}", known) == f"/Pliegos/{name}"
     assert privacy.mask_address("/Pliegos/9.999.999/acta.pdf", known) == f"/Pliegos/{privacy.MASK}/acta.pdf"
     assert privacy.mask_address("/Pliegos/99999999/acta.pdf", known) == f"/Pliegos/{privacy.MASK}/acta.pdf"
     assert publish._mask_documents("lote 123456 AB, AB-123456, AB  123456, AB, 123456", frozenset({"AB123456"})) == f"lote 123456 AB, {privacy.MASK}, {privacy.MASK}, AB, 123456"

@@ -13,7 +13,7 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `rupe_describe_schema` | `top_n` | tables, views, dates covered, statuses, currencies, largest buyers, notes |
+| `rupe_describe_schema` | `top_n` | tables, views, dates covered, statuses, currencies, largest buyers, notes. The chatbot is not given this one: its instructions list the columns and speak of six tools |
 | `rupe_sql_query` | `sql`, `params`, `max_rows` | `columns`, `rows`, `truncated`; one statement, 10 s, 200 rows (at most 2000) |
 | `rupe_find_supplier` | `text`, `limit` | suppliers by RUT or by words of any name seen |
 | `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, `publicaciones_distintas` (each purchase once), buyers, latest awards; a row of `totals` with `lineas_dudosas` also has `publicaciones_sin_dudosas` and `total_sin_impuestos_sin_dudosas`; `sin_adjudicaciones` for a supplier of the register that won nothing |
@@ -140,7 +140,7 @@ Also:
 
 - The file is opened `mode=ro`, with `query_only` and no `ATTACH`.
 - Tools see the type of a personal document and an opaque reference (`P-12`).
-- Limits: 10 s and 20,000 characters per query, 60 columns, 200 KB per value, a million characters per result (200,000 over HTTP), 300 MB of memory, three tools at a time.
+- Limits: 10 s and 20,000 characters per query, 60 columns, 200 KB per value, a million characters per result (over HTTP 200,000 by default, and 60,000 on spider1: `RUPE_MCP_MAX_RESULT_CHARS`), 300 MB of memory, three tools at a time.
 - From the shell (`rupe sql`, `rupe tool`) and over stdio the full database is used: barrier 2 applies, and 3 only with `RUPE_MASK_CI=1`. There `rupe_sql_query` can read the RUTs of
   possible natural persons; the other tools do not give them.
 - `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers, RUT included, and the locality of their row of the register are not.

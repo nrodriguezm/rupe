@@ -313,6 +313,123 @@ def test_lines_beyond_the_first_page(setup, site, database, tmp_path):
     assert replay.parse(database, None, 1)["pages"] == 0
 
 
+LINKS = '<a href="/consultas/items/id/900011/page/2">2</a>|<a href="/consultas/items/id/900011/page/3">3</a>'
+MORE = "/consultas/items/id/900011/page/{}"
+
+
+def _many_lines(site):
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "18/04/2026 10:00"))
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", pagination=LINKS)
+    for n in (2, 3):
+        site.pages[MORE.format(n)] = (item(100 * n, "TORNILLO", "FERRETERIA INVENTADA S A") + f'<div id="pagination">{LINKS}</div>').encode()
+
+
+def _captured(database):
+    replay.scan(database, None, 1)
+    replay.parse(database, None, 1)
+    return tuple(database.execute("select paginas_items, paginas_capturadas from publicaciones where id = '900011'").fetchone())
+
+
+def test_unchanged_lines_of_a_changed_page_are_kept(setup, site, database, tmp_path):
+    _many_lines(site)
+    assert setup("--steps", "new") == 0 and _captured(database) == (3, 3)
+    for path in (tmp_path / "collected").rglob("900011-*.html"):
+        os.utime(path, (datetime(2026, 4, 18, 12, tzinfo=UTC).timestamp(),) * 2)
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "19/12/2030 10:00"))
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", total="$ 9.999,00", pagination=LINKS)
+    setup.moment["now"] = NOW + timedelta(days=1)
+    assert setup("--steps", "new") == 0
+    assert site.log.count(MORE.format(2)) == 2 and len(list((tmp_path / "collected/items").rglob("900011-p2-*.html"))) == 1
+    assert _captured(database) == (3, 3)
+    assert database.execute("select monto_total from publicaciones where id = '900011'").fetchone()[0] == 9999
+
+
+def test_a_page_of_lines_that_failed_is_asked_for_again_but_not_for_ever(setup, site, database):
+    _many_lines(site)
+    good, site.pages[MORE.format(2)] = site.pages[MORE.format(2)], b"<html><body>nothing</body></html>"
+    assert setup("--steps", "new") == 0 and _captured(database) == (3, 1)
+    assert setup("--steps", "lines") == 0 and _captured(database) == (3, 1)
+    site.pages[MORE.format(2)] = good
+    assert setup("--steps", "lines") == 0 and _captured(database) == (3, 3)
+    asked = len(site.log)
+    assert setup("--steps", "lines") == 0 and not [p for p in site.log[asked:] if "900011" in p]
+    # never readable: three times and no more, until its publication changes
+    database.execute("update publicaciones set paginas_items = 4 where id = '900011'")
+    database.commit()
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", pagination=LINKS + LINKS.replace("/3", "/4").replace("3<", "4<"))
+    site.pages[MORE.format(4)] = b"<html><body>nothing</body></html>"
+    for _ in range(5):
+        assert setup("--steps", "lines") == 0
+    assert site.log.count(MORE.format(4)) == 3
+    site.pages["/consultas/detalle/id/900011"] = site.pages["/consultas/detalle/id/900011"].replace(b"10:00hs", b"10:01hs")
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "19/12/2030 10:00"))
+    setup.moment["now"] = NOW + timedelta(days=1)
+    for steps in ("new", "lines", "lines", "lines"):
+        assert setup("--steps", steps) == 0
+    assert site.log.count(MORE.format(4)) == 6
+
+
+def test_pages_that_the_first_one_does_not_link(setup, site, database, tmp_path):
+    """The links are a window: page 3 is only on page 2."""
+    _many_lines(site)
+    first, second = LINKS.split("|")
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", pagination=first)
+    good, site.pages[MORE.format(3)] = site.pages[MORE.format(3)], b"<html><body>nothing</body></html>"
+    assert setup("--steps", "new") == 0 and _captured(database)[1] == 2
+    site.pages[MORE.format(3)] = good
+    assert setup("--steps", "lines") == 0 and _captured(database)[1] == 3
+    for path in (tmp_path / "collected").rglob("900011-*.html"):
+        os.utime(path, (datetime(2026, 4, 18, 12, tzinfo=UTC).timestamp(),) * 2)
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "19/12/2030 10:00"))
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", total="$ 9.999,00", pagination=first)
+    next((tmp_path / "collected/items").rglob("900011-p3-*.html")).unlink()          # lost: an unchanged page is stored again
+    setup.moment["now"] = NOW + timedelta(days=1)
+    assert setup("--steps", "new") == 0 and _captured(database)[1] == 3
+    # gone from the site: not asked for again
+    database.execute("update publicaciones set paginas_items = 4 where id = '900011'")
+    database.commit()
+    site.pages[MORE.format(3)] = (404, {}, b"")
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", total="$ 9.998,00", pagination=first)
+    assert setup("--steps", "lines") == 0
+    asked = len(site.log)
+    assert setup("--steps", "lines") == 0 and not [p for p in site.log[asked:] if "900011" in p]
+
+
+def test_an_earlier_page_that_failed_and_a_publication_that_shrinks(setup, site, database, tmp_path):
+    _many_lines(site)
+    links = '<a href="/consultas/items/id/900011/page/{0}">{0}</a>'.format
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", pagination=links(2) + links(3))
+    site.pages[MORE.format(3)] = site.pages[MORE.format(3)].replace(b'<div id="pagination">', b'<div id="pagination">' + links(4).encode())
+    site.pages[MORE.format(4)] = (item(400, "TORNILLO", "FERRETERIA INVENTADA S A") + f'<div id="pagination">{links(3)}</div>').encode()
+    good, site.pages[MORE.format(2)] = site.pages[MORE.format(2)], b"<html><body>nothing</body></html>"
+    assert setup("--steps", "new") == 0 and _captured(database)[1] == 1 and MORE.format(4) in site.log
+    site.pages[MORE.format(2)] = good
+    assert setup("--steps", "lines") == 0 and _captured(database) == (4, 4)
+    # its next version has one page: the others are not asked for
+    for path in (tmp_path / "collected").rglob("900011-*.html"):
+        os.utime(path, (datetime(2026, 4, 18, 12, tzinfo=UTC).timestamp(),) * 2)
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "19/12/2030 10:00"))
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", total="$ 9.999,00")
+    setup.moment["now"] = NOW + timedelta(days=1)
+    asked = len(site.log)
+    assert setup("--steps", "new") == 0 and not [p for p in site.log[asked:] if "/items/" in p] and _captured(database) == (1, 1)
+
+
+@pytest.mark.parametrize("answer, later", [((404, {}, b""), 0), (b"<html><body>nothing</body></html>", 1)])
+def test_lines_of_a_publication_whose_page_is_gone_are_not_asked_for_every_day(setup, site, database, answer, later):
+    _many_lines(site)
+    site.pages[MORE.format(2)] = b"<html><body>nothing</body></html>"
+    assert setup("--steps", "new") == 0 and _captured(database) == (3, 1)
+    site.pages["/consultas/detalle/id/900011"] = answer
+    counts = []
+    for days in (0, 1, 2, 9):
+        setup.moment["now"] = NOW + timedelta(days=days)
+        asked = len(site.log)
+        assert setup("--steps", "lines") == 0
+        counts.append(len([p for p in site.log[asked:] if "900011" in p]))
+    assert counts == [1, 0, 0, later]
+
+
 def test_missing_lines_of_old_captures_and_extensions(setup, site, database, tmp_path):
     database.execute("update publicaciones set paginas_items = 2 where id = '900001'")
     database.execute("insert into relaciones (publicacion_id, tipo, relacionada_id) values ('900001', 'ampliacion', '900077')")

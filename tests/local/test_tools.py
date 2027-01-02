@@ -152,6 +152,11 @@ def test_search_and_get(database):
     assert len(pub["awards"]) == 2 and len(pub["participants"]) == 3 and pub["items_truncated"] is False
 
 
+def test_and_is_an_operator(database):
+    both = call_tool("rupe_search_publications", {"query": "ferretería AND contacto"})
+    assert both["total"] == call_tool("rupe_search_publications", {"query": "ferretería contacto"})["total"] == 2
+
+
 def test_bad_calls_are_reported(database):
     assert call_tool("nope")["error"]["type"] == "unknown_tool"
     assert call_tool("rupe_find_supplier")["error"]["type"] == "invalid_arguments"

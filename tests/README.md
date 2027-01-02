@@ -1,13 +1,5 @@
 # Tests
 
-Run all tests:
+`uv run pytest` runs `tests/local`, the tests of the `rupe` package: invented pages, files and registers, no network.
 
-```bash
-python -m unittest discover -s tests -v
-```
-
-Current coverage focus:
-- RSS parser date/id/html extraction
-- Detail parser title/organism/buyer extraction
-- Normalization date conversion
-- Scoring include/exclude behavior
+`tests/test_*.py` belong to the legacy `pipeline/` and are not run (`tests/local` uses one file of `tests/fixtures/`): `python -m unittest discover -s tests`, with `requirements.txt` installed.

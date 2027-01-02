@@ -5,7 +5,7 @@
 - ARCE's yearly files of 2022 to 2025 are loaded and joined with the pages: 450,661 outcomes. The file of 2023 lacks 10 to 31 October. [bulk.md](bulk.md) has the comparison and the checks.
 - Raw detail pages of publications dated 2024-01-02 to 2026-04-13 are parsed into SQLite (79,841 publications).
 - The RUPE register of November 2026 is loaded (118,726 rows).
-- The query tools run on spider1, loopback only. No chatbot uses them yet.
+- The query tools run on spider1, and a chatbot reaches them over the internet with a token: [deploy-spider1.md](deploy-spider1.md).
 - Nothing is collected since mid-April 2026. The collector is written and tested against a fake site, and **has never made a request
   to the real one**. The owner decides whether it runs.
 
@@ -28,7 +28,7 @@ quarter of the outcomes. Before relying on it for the current year, look at whet
 
 1. Ask ARCE for the outcomes of 10 to 31 October 2023, and whether `i410825` of OSE was loaded twice. Look at the resolutions of `i409906` and `i412640` of UTE.
 2. The owner decides: wait for the 2026 file and load it (recommended), and whether the collector runs for 2027 in the meantime.
-3. Load both tool sets in the chatbot.
+3. Keep testing the chatbot, which has both tool sets, with [the catalog](catalog/cases.json).
 4. Each January and February look for the file of the year before: `rupe bulk --zip FILE --source-url URL --downloaded DATE`.
 5. The register is monthly: download the new CSV from its dataset page and run `rupe suppliers --csv FILE --source-url URL --downloaded DATE`, then `rupe export-ruts`.
 6. Look at the first further page of lines and at the first extension page that are fetched: their layouts are assumed (below).

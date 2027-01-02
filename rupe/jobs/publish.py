@@ -13,6 +13,7 @@ import secrets
 import sqlite3
 import time
 from pathlib import Path
+from urllib.parse import unquote
 
 from rupe import db, settings
 from rupe.tools import core, privacy
@@ -102,7 +103,11 @@ def _redact(conn, known: frozenset, hidden: frozenset = frozenset(), others: fro
     def ruts(text):
         return _mask_documents(_RUT_IN_TEXT.sub(rut, text), others)
 
-    for name, mask in (("rupe_mask", privacy.mask_text), ("rupe_mask_name", privacy.mask_name), ("rupe_mask_address", privacy.mask_address)):
+    def address(text, known):
+        plain = unquote(text)
+        return privacy.mask_address(text if ruts(plain) == plain else ruts(plain), known)
+
+    for name, mask in (("rupe_mask", privacy.mask_text), ("rupe_mask_name", privacy.mask_name), ("rupe_mask_address", address)):
         conn.create_function(name, 1, lambda v, mask=mask: mask(ruts(v), known) if isinstance(v, str) else v, deterministic=True)
     def of_a_person(doc):
         """The number, or one inside it: the Argentine CUIT of a person (20, 23, 24 or 27) is the identity number between two others."""
