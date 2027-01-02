@@ -68,7 +68,7 @@ def test_the_tools_withhold_nothing(unmasked):
     assert buyer["natural_persons"] and sum(buyer["suppliers_total_by_currency"].values()) == sum(p["empresas"] + p["personas_fisicas"] for p in buyer["proveedores_por_moneda"])
     assert all(p["lista_completa"] for p in buyer["proveedores_por_moneda"])
     few = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "limit": 1})
-    assert not all(p["lista_completa"] for p in few["proveedores_por_moneda"]) and "natural persons among them" in few["note"]
+    assert not all(p["lista_completa"] for p in few["proveedores_por_moneda"]) and "natural persons among them" in few["note"] and "do not add it again" in buyer["note"]
     assert len(schema["notes"]) == len(core._NOTES) and "names and RUTs are given" in " ".join(schema["notes"])
     for result in [*results, few]:
         text = json.dumps(result, ensure_ascii=False)
@@ -83,6 +83,7 @@ def test_the_register_and_the_queries(unmasked):
     assert sql(f"select localidad from rupe_registro where rut = '{PERSON_RUT}'")["rows"] == [["VILLA FICTICIA"]]
     without = sql(f"select 1 from v_adjudicaciones where rut = '{PERSON_RUT}' and anio = 1999")
     assert [r["nombre"] for r in without["ruts_sin_filas"]] == [NAME]
+    assert "hidden" not in without["note"]
     unknown = "219999990099"
     messages = [sql(f"select 1 from proveedores where rut = '{unknown}'")["note"], call_tool("rupe_find_supplier", {"text": unknown})["hint"]]
     assert all("nothing is hidden" in m and "may be hidden" not in m and "natural person" not in m for m in messages)

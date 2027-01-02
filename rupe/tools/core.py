@@ -1259,7 +1259,7 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             notes.append("ruts_de_la_consulta: how many RUTs the query names, and of them how many have rows, have none (ruts_sin_filas) and are in no table: for 'the other seven' copy these counts")
         if known and not more and not _limit_may_cut(sql, len(rows)):
             result["ruts_sin_filas"] = known
-            notes.append("ruts_sin_filas: RUTs that are known here and not hidden, and have no row with the filters of this query (adjudicaciones_en_total: their awards with any buyer and year). "
+            notes.append(f"ruts_sin_filas: RUTs that are known here{' and not hidden' if masked else ''}, and have no row with the filters of this query (adjudicaciones_en_total: their awards with any buyer and year). "
                          "That is the answer, and final: do not look for them by name")
         if not more and not _limit_may_cut(sql, len(rows)) and (years_total := extra("totales_de_la_consulta", _all_years, conn, sql, params, columns, rows))[0]:
             total, ready = years_total
@@ -1539,7 +1539,7 @@ def _one_supplier(conn, proveedor_id, rut, name, masked: bool = True) -> dict:
     if len(exact) == 1:
         return exact[0]
     if len(found) > 1:
-        raise ToolError("ambiguous", f"{len(found)} or more suppliers match", "call again with proveedor_id or rut", candidates=found)
+        raise ToolError("ambiguous", f"{len(found)} or more suppliers match", "call again with proveedor_id or rut" + ("" if masked or all(f["proveedor_id"] or f["rut"] for f in found) else ", or with more words of the name for one that has neither"), candidates=found)
     return found[0]
 
 
@@ -2108,8 +2108,9 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
         first, largest, largest_total = _purchases(conn, "fuente, tipo_procedimiento, inciso, unidad_ejecutora, cuadra", full, params2, "total_sin_impuestos desc", 10, ranked=True)
         matched_total = _pop_total(matched)
         cut = (_cut("buyer_matches", len(matched), matched_total, " units")
-               + "".join(_cut(f"top_suppliers_by_currency in {m}", sum((r["moneda"] or "sin moneda") == m for r in top), n, f" suppliers, the largest first, {'natural persons apart' if masked else 'natural persons among them (natural_persons is what they add up to)'}, the others together in top_suppliers_resto") for m, n in suppliers_total.items())
+               + "".join(_cut(f"top_suppliers_by_currency in {m}", sum((r["moneda"] or "sin moneda") == m for r in top), n, f" suppliers, the largest first, {'natural persons apart' if masked else 'natural persons among them'}, the others together in top_suppliers_resto") for m, n in suppliers_total.items())
                + _cut("largest_awards", len(first), largest_total, " purchases (one in two currencies counts twice), ordered by the bare number whatever the currency: those of each currency are in largest"))
+        added = "" if masked else ". natural_persons: what the suppliers with posible_persona_fisica = 1 add up to. They are in top_suppliers_by_currency too, each in its place: do not add it again"
         people = _rows(conn, f"select '(personas físicas)' proveedor, moneda, count(distinct proveedor_id) proveedores, count(distinct publicacion_id) "
                              f"publicaciones, {_TOTALS} from v_adjudicaciones where {full} and posible_persona_fisica = 1 group by moneda", params2)
         years = _rows(conn, f"select anio, moneda, count(distinct publicacion_id) publicaciones, count(distinct proveedor_id) proveedores, {_TOTALS}, {_SANE} "
@@ -2133,7 +2134,7 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
             "top_suppliers_by_currency": top, **({"top_suppliers_resto": top_rest} if top_rest else {}), "suppliers_total_by_currency": suppliers_total, "natural_persons": people,
             **said,
             "largest_awards": first, "largest_awards_total": largest_total, "awards_returned": len(first), "awards_total": largest_total, "largest": largest,
-            "note": f"{cut}{_COVERAGE_NOTE}. {_DISTINCT_NOTE}. {_LIST_NOTE}. {_MAIN_NOTE}", "coverage": coverage,
+            "note": f"{cut}{_COVERAGE_NOTE}. {_DISTINCT_NOTE}. {_LIST_NOTE}. {_MAIN_NOTE}{added}", "coverage": coverage,
             "publicaciones_distintas": distinct,
         }
     finally:

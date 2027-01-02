@@ -32,13 +32,13 @@ _known: dict = {"at": 0.0, "path": None, "digits": frozenset()}
 
 
 def known_ci_digits(db_path=None) -> frozenset:
-    """Every C.I. in the database. Cached. Empty for the copy of `rupe publish`, which holds none. An error is raised, not
+    """Every C.I. in the database. Cached. Empty, and looked at each time, for the copy of `rupe publish`, which holds none. An error is raised, not
     swallowed: without the list nothing may be returned as if it were masked."""
     from rupe.tools import core
 
     path = str(core._db_path(db_path))
     with _lock:
-        if _known["path"] == path and time.monotonic() - _known["at"] < _TTL_SECONDS:
+        if _known["digits"] and _known["path"] == path and time.monotonic() - _known["at"] < _TTL_SECONDS:
             return _known["digits"]
     try:
         conn = core.connect_ro(db_path)
