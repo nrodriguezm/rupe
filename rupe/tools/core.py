@@ -988,7 +988,7 @@ def _partial_years(conn, present: list[int], files: dict) -> list[dict]:
         every = min(outcomes[1], last) if outcomes and outcomes[0] <= first <= outcomes[1] else None
         # the list of outcomes has those with a call too
         if every and every >= min(calls[1], last):
-            phrase = f"{year}: resultados publicados hasta el {_day(every)}, sin las ampliaciones"
+            phrase = f"{year} es parcial: resultados publicados hasta el {_day(every)}, faltan las ampliaciones"
         elif every:
             phrase = f"{year} es parcial: todos los resultados hasta el {_day(every)} (sin ampliaciones); después, solo compras con llamado publicado, hasta el {_day(with_call)}"
         else:

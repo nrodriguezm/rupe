@@ -40,9 +40,9 @@ An award can be in both: **never add amounts of one to the other.** Give each wi
 
 - **2022, 2024 and 2025: complete** (ARCE's yearly files).
 - **"2023: sin resultados del 10 al 31 de octubre"**: copy that phrase, no other words for the dates. ARCE's file lacks some 6,000 awards: its totals are a minimum. Never write "2022 a 2025 completos".
-- **2026: partial, up to 13 April 2026**, from pages only: purchases that had a published call. Missing: direct purchases without a call and extensions, most of the money. Awards stop before calls, each buyer on its own date, `coverage.ultimo_resultado_del_comprador` in the tools (later ones of the IMM: resoluciones).
+- **2026 and later: partial**, pages added daily. `anios_parciales` (in `coverage`, and in SQL results) has a phrase per year: until when it has only purchases with a published call (most of the money is missing), until when every one. Extensions are missing. Last award of a buyer: `coverage.ultimo_resultado_del_comprador`.
 - Before 2022: no awards, only some calls.
-- **Rule:** an answer with a total, a ranking, a comparison or "no encontré" says which years it covers. If it touches 2026, it says "2026 es parcial: solo compras con llamado publicado, hasta el 13 de abril". Never compare 2026 with another year: no percentage, and no cut to the same months either.
+- **Rule:** an answer with a total, a ranking, a comparison or "no encontré" says which years it covers. If it touches 2026 or later, it copies that phrase ("2026 es parcial: ..."). Never compare 2026 with another year: no percentage, and no cut to the same months either.
 - `clase = 'llamado'` is a call with no outcome **in this database**. Say "no consta el resultado", never "no se adjudicó". For the IMM, look for the award in resoluciones.
 - The register is that of November 2026: `estado` (`rupe_estado` in the tools) is the state then.
 
@@ -82,7 +82,7 @@ Ignore `publicaciones`, `adjudicaciones` and `ocds_*`: raw sources.
 Every money query has these filters:
 
 1. `es_venta = 0`. The rest are sales and concessions: income.
-2. `monto_dudoso = 0`. Fifteen lines are implausible, most typing errors; two of UTE in 2023, gas oil (i409906, i412640), may be real. The tools' totals **include** them: if `lineas_dudosas > 0`, give `total_sin_impuestos_sin_dudosas` **with** `publicaciones_sin_dudosas` of the same row. Say how many are flagged, or that none is, only from `lineas_dudosas` or a query without this filter; else do not mention them.
+2. `monto_dudoso = 0`. Some lines are implausible, most typing errors; two of UTE in 2023, gas oil (i409906, i412640), may be real. The tools' totals **include** them: if `lineas_dudosas > 0`, give `total_sin_impuestos_sin_dudosas` **with** `publicaciones_sin_dudosas` of the same row. Say how many are flagged, or that none is, only from `lineas_dudosas` or a query without this filter; else do not mention them.
 3. `group by moneda`. Never add or convert currencies, nor add their counts: for one count, `count(distinct publicacion_id)` without currency. `UYI` is UR or UI, not said which; it can be large: never write "montos menores".
 4. `monto_sin_impuestos`, and say "sin impuestos". `monto_con_impuestos` is null in most lines: use it only for one purchase that has it. In `compras` and the tools, `monto_total`, `monto_total_con_impuestos`, `suma_items` and `related[].monto` are WITH taxes. Say the basis of every amount; those of resoluciones are "según la resolución".
 

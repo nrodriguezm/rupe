@@ -579,6 +579,6 @@ def test_partial_years_say_how_far_the_collector_got(database):
     assert phrase(llamados=("2026-04-01", "2026-06-10")) == ["2026 es parcial: solo compras con llamado publicado, hasta el 10 de junio"]
     assert phrase(llamados=("2026-04-01", "2026-06-10"), resultados=("2026-01-01", "2026-02-03")) == [
         "2026 es parcial: todos los resultados hasta el 3 de febrero (sin ampliaciones); después, solo compras con llamado publicado, hasta el 10 de junio"]
-    assert phrase(llamados=("2026-04-01", "2027-01-01"), resultados=("2026-01-01", "2027-01-01")) == ["2026: resultados publicados hasta el 31 de diciembre, sin las ampliaciones"]
+    assert phrase(llamados=("2026-04-01", "2027-01-01"), resultados=("2026-01-01", "2027-01-01")) == ["2026 es parcial: resultados publicados hasta el 31 de diciembre, faltan las ampliaciones"]
     assert "anios_parciales" not in core.call_tool("rupe_sql_query", {"sql": "select count(*) from compras where anio = 2024"})
     assert "anios_parciales" in core.call_tool("rupe_sql_query", {"sql": "select anio, count(*) from compras group by 1"})

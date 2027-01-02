@@ -2,9 +2,10 @@
 
 Uruguayan state procurement in one local SQLite file, with read-only query tools for a shell, an MCP client or a chatbot.
 
-Two public sources of ARCE (Compras Estatales) are joined, each publication once: the pages of the site, captured until April 2026, and the yearly
+Two public sources of ARCE (Compras Estatales) are joined, each publication once: the pages of the site, which a collector adds every day, and the yearly
 open-data files of 2022 to 2025. The RUPE supplier register is loaded beside them. No server, no Supabase, and no network access except
-`rupe collect --start`, which nobody runs without the owner's approval.
+`rupe collect --start`, which runs in one place only, as the service `rupe-loop` of spider1, at one request every 5 seconds
+([docs/deploy-spider1.md](docs/deploy-spider1.md#the-collector)).
 
 ## Start from nothing
 
@@ -55,7 +56,7 @@ invented database. To grade a bot, run the recipes on the live one, ask the ques
 - [docs/bulk.md](docs/bulk.md): the yearly files against the pages, and how they are joined
 - [docs/coherence.md](docs/coherence.md): conventions shared with the resoluciones project
 - [docs/deploy-spider1.md](docs/deploy-spider1.md): where it runs and how to run it again
-- [docs/plan.md](docs/plan.md): sources by period, and the collector and how to start it
+- [docs/plan.md](docs/plan.md): sources by period, what the site says about automated access, and what the collector asks for
 
 ## Data
 
