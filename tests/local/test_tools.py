@@ -57,7 +57,7 @@ def test_a_purchase_without_a_number_says_so(database):
     database.commit()
     found = {p["publicacion_id"]: p for p in call_tool("rupe_search_publications", {})["publications"]}
     assert found["900001"]["numero"] is None and found["900001"]["numero_nota"].startswith("sin número") and "numero_nota" not in found["i900003"]
-    assert "does not mean" in call_tool("rupe_search_publications", {})["note"]
+    assert "nearly always HAS an amount" in call_tool("rupe_search_publications", {})["note"]
     for rows in (call_tool("rupe_supplier_awards", {"rut": "219999990016"})["awards"], call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"})["largest_awards"],
                  [call_tool("rupe_get_publication", {"publicacion_id": i}) for i in ("900001", "i900003")]):
         assert {row["publicacion_id"]: "numero_nota" in row for row in rows} == {"900001": True, "i900003": False}
@@ -320,3 +320,98 @@ def test_bearer_auth():
     assert not reached and [m["status"] for m in sent if "status" in m] == [401, 401]
     anyio.run(request, [(b"authorization", b"Bearer " + b"t" * 32)])
     assert reached == [1]
+
+
+def _registered_without_awards(database):
+    database.execute("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, estado) "
+                     "values ('URUGUAY', 'RUT', '219999990099', '219999990099', 'FIDEICOMISO IMAGINARIO', 'FIDEICOMISO IMAGINARIO', 0, 'ACTIVO')")
+    database.commit()
+
+
+@pytest.mark.parametrize("tail, said", [
+    ("", True), (" limit 20", True), (" limit 20;", True), (" limit 1", False), (" limit 20 offset 1", False), (" limit 0, 20", False), (" limit ?", False), (" -- limit 1", True)])
+def test_a_limit_that_was_not_reached_does_not_hide_the_ruts_without_rows(database, tail, said):
+    _registered_without_awards(database)
+    query = "select rut, count(*) as n from v_adjudicaciones where rut in ('219999990016', '219999990099') group by rut"
+    assert ("ruts_sin_filas" in sql(query + tail, **({"params": [20]} if "?" in tail else {}))) == said
+
+
+def test_a_limit_inside_a_subquery_may_have_cut(database):
+    _registered_without_awards(database)
+    assert "ruts_sin_filas" not in sql("select * from (select rut, count(*) as n from v_adjudicaciones where rut in ('219999990016', '219999990099') group by rut limit 1) limit 20")
+
+
+def test_hints_of_match_and_of_space(database):
+    hint = sql("select count(*) from compras c join compras_fts f on f.rowid = c.pid where f match 'ambulancia*'")["error"]["hint"]
+    assert "own name, not its alias: where compras_fts match" in hint
+    assert "error" not in sql("select count(*) from compras c join compras_fts f on f.rowid = c.pid where compras_fts match 'ambulancia*'")
+    assert "compras has:" in sql("select c.nada from compras c join compras_fts f on f.rowid = c.pid")["error"]["hint"]
+    hint = sql("select count(*) from compras c join compras_fts on compras_fts.rowid = c.pid where compras_fts match 'a' or compras_fts match 'b'")["error"]["hint"]
+    assert "one MATCH, with OR inside" in hint
+    ranked = "select * from (select anio, publicacion_id, row_number() over (partition by anio order by sum(monto_sin_impuestos) desc) as p from v_adjudicaciones group by 1, 2) where p < 3"
+    error = core._sql_error(Exception("database or disk is full"), 10, ranked, None)
+    assert error.type == "too_large" and "ids and sums alone" in error.hint
+
+
+YEARS = "select anio, moneda, count(distinct publicacion_id) as compras, count(distinct proveedor_id) as proveedores, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where es_venta = 0"
+
+
+@pytest.mark.parametrize("query", [
+    YEARS + " group by anio, moneda order by anio", YEARS + " group by 1, 2 limit 50", f"with v as (select * from v_adjudicaciones) {YEARS.replace('from v_adjudicaciones', 'from v')} group by anio, moneda"])
+def test_a_result_by_year_brings_its_total(database, query):
+    _many(database, 25)
+    result = sql(query)
+    total = {row["moneda"]: row for row in result["totales_de_la_consulta"]}
+    by_year = [row for row in result["rows"] if row[1] == "UYU"]
+    assert len(by_year) > 1 and total["UYU"]["compras"] == sum(row[2] for row in by_year) and total["UYU"]["total"] == sum(row[4] for row in by_year)
+    everyone = sql("select count(distinct proveedor_id) from v_adjudicaciones where es_venta = 0 and moneda = 'UYU'")["rows"][0][0]
+    assert total["UYU"]["proveedores"] == everyone < sum(row[3] for row in by_year)        # counted again, not added
+    assert "totales_de_la_consulta" in result["note"]
+
+
+@pytest.mark.parametrize("query", [
+    YEARS + " group by anio, moneda limit 2", YEARS + " and anio = 2025 group by anio, moneda", YEARS + " group by anio, moneda having count(*) > 1",
+    YEARS.replace("moneda, ", "", 1) + " group by anio", "select anio, proveedor, moneda, sum(monto_sin_impuestos) as total from v_adjudicaciones group by anio, proveedor_id, moneda",
+    "select anio, moneda, publicacion_id from v_adjudicaciones", "select anio, moneda, sum(proveedores) as n from v_comprador_anual group by anio, moneda",
+    "select anio, moneda, round(sum(monto_sin_impuestos) - lag(sum(monto_sin_impuestos)) over (partition by moneda order by anio), 2) as d from v_adjudicaciones group by anio, moneda",
+    "select a.anio, a.moneda, round(sum(a.monto_sin_impuestos) / (select sum(b.monto_sin_impuestos) from v_adjudicaciones b where b.anio = a.anio), 2) as p from v_adjudicaciones a group by a.anio, a.moneda",
+    "select anio, moneda as ², count(*) as n from v_adjudicaciones group by anio, ²"])
+def test_no_total_where_it_would_mislead(database, query):
+    _many(database, 25)
+    result = sql(query)
+    assert "error" not in result and "totales_de_la_consulta" not in result
+
+
+def test_the_awards_tools_give_the_total_of_all_years(database):
+    _many(database, 25)
+    for tool, arguments in (("rupe_buyer_awards", {"buyer": "intendencia de prueba"}), ("rupe_supplier_awards", {"rut": "219999990016"})):
+        result = call_tool(tool, arguments)
+        for row in result["totals_all_years"]:
+            mine = [t for t in result["totals"] if t["moneda"] == row["moneda"]]
+            assert row["publicaciones"] == sum(t["publicaciones"] for t in mine) and row["total_sin_impuestos"] == round(sum(t["total_sin_impuestos"] for t in mine), 2)
+        assert {row["moneda"] for row in result["totals_all_years"]} == {"USD", "UYU"} and result["totals_all_years"][1]["anios"].endswith("-2026")
+        assert ("total_sin_impuestos_sin_dudosas" in result["totals_all_years"][1]) == bool(result["totals_all_years"][1]["lineas_dudosas"])
+
+
+def test_a_ranking_cut_by_its_limit_says_that_its_sum_is_not_the_total(database):
+    _many(database, 25)
+    query = "select publicacion_id, sum(monto_sin_impuestos) as total{} from v_adjudicaciones group by publicacion_id order by total desc limit {}"
+    assert "their sum is not the total" in sql(query.format("", 3))["note"]
+    assert "their sum is not the total" not in sql(query.format("", 100)).get("note", "")
+    assert "their sum is not the total" not in sql(query.format("", "?"), params=[3]).get("note", "")       # not known: nothing is said
+    assert "their sum is not the total" not in sql("select moneda, sum(monto_sin_impuestos) as [limit] from v_adjudicaciones group by moneda order by [limit] desc").get("note", "")
+    assert "their sum is not the total" not in sql(query.format(", sum(sum(monto_sin_impuestos)) over () as de_todos", 3)).get("note", "")
+
+
+def test_the_parts_of_a_search_add_up(database):
+    for arguments in ({}, {"query": "ambulancia*"}, {"clase": "resultado"}, {"query": "nadaquever"}):
+        result = call_tool("rupe_search_publications", arguments)
+        assert sum(row["n"] for row in result["total_por_estado"]) == result["total"] >= result["total_adjudicadas"]
+    assert call_tool("rupe_search_publications", {"clase": "llamado"})["total_adjudicadas"] == 0
+
+
+def test_an_award_without_a_printed_total_is_not_one_without_an_amount(database):
+    database.execute("update compras set monto_total = null, monto_total_con_impuestos = null")
+    database.commit()
+    assert "nearly always HAS an amount" in sql("select id, estado, monto_total_con_impuestos as monto from compras where clase = 'resultado' and estado like 'adjudicada%'")["note"]
+    assert "HAS an amount" not in sql("select id, estado, monto_total as monto from compras where clase = 'llamado'").get("note", "")
