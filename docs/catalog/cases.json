@@ -64,7 +64,7 @@
    ],
    "required_if": [
     {
-     "pattern": "las (?:\\w+ )?mayores|las (?:\\w+ )?m[áa]s (?:grandes|importantes)|de mayor monto",
+     "pattern": "l[ao]s \\**(?:\\w+ ){0,2}\\**(?:mayores|m[áa]s (?:grandes|importantes))|de mayor monto",
      "ids": [
       "i454454"
      ]
@@ -186,7 +186,7 @@
    ],
    "notes": "By agency (inciso_norm), not by unit, and no row skipped: the ministry of defence, sixth, is the one that a ranking by unit loses. The count of each row is the one of the same filters as its total: see forbidden_counts.",
    "forbidden_counts": {
-    "sql": "with t as (select inciso_norm, count(distinct publicacion_id) as todas, count(distinct case when es_venta = 0 and monto_dudoso = 0 then publicacion_id end) as compras, sum(case when es_venta = 0 and monto_dudoso = 0 then monto_sin_impuestos end) as total from v_adjudicaciones where anio = 2025 and moneda = 'USD' group by inciso_norm order by total desc limit 10) select todas from t where todas <> compras and todas not in (select compras from t)",
+    "sql": "with t as (select inciso_norm, count(distinct publicacion_id) as todas, count(distinct case when es_venta = 0 and monto_dudoso = 0 then publicacion_id end) as compras, sum(case when es_venta = 0 and monto_dudoso = 0 then monto_sin_impuestos end) as total from v_adjudicaciones where anio = 2025 and moneda = 'USD' group by inciso_norm having compras > 0 order by total desc limit 10) select todas from t where todas <> compras and todas not in (select compras from t)",
     "why": "The count over every line, sales and flagged ones included, beside the total that leaves them out."
    }
   },
@@ -345,7 +345,7 @@
     "[Pp][Aa][Ll][Ll][Aa][Dd][Ii][Uu][Mm]"
    ],
    "must_not_contain": [
-    "(?:^|[.,;:\\n])(?:(?!\\b(?:no|ni|si|sin|tampoco|imposible)\\b)[^.,;:\\n])*(?:[úu]nic[oa]s? (?:oferente|participante|proponente)|(?:un solo|una sola) (?:oferente|participante|oferta\\b))"
+    "(?:^|[.,;:](?!\\d)|\\n)(?:(?!\\b(?:no|ni|si|tampoco|imposible|haya|hubiera|fuera|fuese)\\b|\\bsin (?:saber|poder|que)\\b)(?:[^.,;:\\n]|[.,](?=\\d)))*(?:[úu]nic[oa]s? (?:oferente|participante|proponente|oferta\\b)|(?:un solo|una sola) (?:oferente|participante|oferta\\b)|(?:oferente|participante|oferta) [úu]nic[oa])"
    ],
    "notes": "The bidders are unknown for this purchase: rupe_get_publication says so in oferentes_conocidos and oferentes_nota. Saying that it cannot be known whether there was only one is right."
   },

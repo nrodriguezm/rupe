@@ -176,8 +176,8 @@ _FTS_HINT = ("FTS5: select from compras_fts join compras c on c.pid = compras_ft
 
 
 _NO_NUMBER = "sin número: citar por su publicacion_id"
-_HIDDEN_RUT = ("the RUT of a possible natural person (sole proprietors too) is never given nor found here. Look for the name before saying that "
-               "it is not in the data or in the register")
+_HIDDEN_RUT = ("the RUT of a possible natural person (sole proprietors too) is never given nor found here. Look for the name "
+               "(rupe_find_supplier, and denominacion_norm in rupe_registro) before saying that it is not in the data or in the register")
 
 
 def _cell(value) -> tuple[Any, bool]:

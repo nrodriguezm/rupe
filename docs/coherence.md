@@ -16,7 +16,7 @@ Two repositories and two databases, one set of conventions, so one chatbot can l
 ## Matching a company
 
 1. By RUT: `actores.rut` there = `proveedores.rut` here. This is the only automatic match. It does not work for a supplier flagged as a possible natural person, whose RUT the served copy
-   leaves out; 28 RUTs of companies or organisations there (2027-01-01) are flagged here because their name has no legal form. Look for those by name.
+   leaves out; 36 RUTs of companies or organisations there (2027-01-01) are flagged here because their name does not say what they are. Look for those by name.
 2. When there is no RUT there (the resolution prints only a name), `rupe_find_supplier` with the distinctive words gives
    candidates. Show them; do not assume that equal names are one company.
 

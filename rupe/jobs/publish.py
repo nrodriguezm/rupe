@@ -36,17 +36,41 @@ def _quoted(name: str) -> str:
 
 
 _RUT_IN_TEXT = re.compile(r"(?<!\d)\d(?:[ ./-]?\d){10,11}(?!\d)")           # 11 digits: one that lost its leading zero
-_CODE_IN_TEXT = re.compile(r"(?<![^\W_])[^\W_](?:[./-]?[^\W_]){5,}(?![^\W_])")
+_PIECES = re.compile(r"[^\W_]+")
+_FIVE_DIGITS = re.compile(r"(?:\d\D*){5}")
 
 
 def _plain(number: str) -> str:
     return re.sub(r"[\W_]", "", number).upper()
 
 
+def _mask_documents(text: str, others: frozenset) -> str:
+    """Mask the numbers of `others`, whole or in up to four pieces with one sign or some spaces between them: 'AB123456', 'AB 123456', 'pasaporte_AB_123456.pdf'."""
+    if not others or not _FIVE_DIGITS.search(text):
+        return text
+    pieces, out, end, i = [m.span() for m in _PIECES.finditer(text)], [], 0, 0
+    while i < len(pieces):
+        joined, last = "", None
+        for j in range(i, min(i + 4, len(pieces))):
+            gap = text[pieces[j - 1][1]:pieces[j][0]] if j > i else " "
+            if len(gap) != 1 and not (gap.isspace() and len(gap) < 4):
+                break
+            joined += text[slice(*pieces[j])].upper()
+            if joined in others:
+                last = j
+        if last is None:
+            i += 1
+        else:
+            out += [text[end:pieces[i][0]], privacy.MASK]
+            end, i = pieces[last][1], last + 1
+    return "".join(out) + text[end:]
+
+
 def _other_documents(conn) -> frozenset:
     """Passports, foreign identity cards and the like, which `known_ci_digits` leaves out: with letters, or of more than 8 digits. Shorter than 6 characters, or
     with fewer than 5 digits, they cannot be told from any other word. A number that is also the RUT of an organisation stays."""
-    found = {_plain(n) for (n,) in conn.execute("select numero from documentos_personales")}
+    found = {_plain(n) for (n,) in conn.execute("select numero from documentos_personales union select doc from proveedores "
+                                                "where tipo_doc = 'RUT' and rut is null and posible_persona_fisica = 1")}
     ruts = {r for (r,) in conn.execute("select rut from proveedores where posible_persona_fisica = 0 and rut is not null "
                                        "union select rut from rupe_registro where posible_persona_fisica = 0 and rut is not null")}
     return frozenset(n for n in found if len(n) >= 6 and sum(c.isdigit() for c in n) >= 5 and (not n.isdigit() or len(n) > 8)) - ruts
@@ -76,11 +100,11 @@ def _redact(conn, known: frozenset, hidden: frozenset = frozenset(), others: fro
         return privacy.MASK if digits in hidden or len(digits) == 11 and "0" + digits in hidden else m[0]
 
     def ruts(text):
-        return _CODE_IN_TEXT.sub(lambda m: privacy.MASK if _plain(m[0]) in others else m[0], _RUT_IN_TEXT.sub(rut, text))
+        return _mask_documents(_RUT_IN_TEXT.sub(rut, text), others)
 
     for name, mask in (("rupe_mask", privacy.mask_text), ("rupe_mask_name", privacy.mask_name), ("rupe_mask_address", privacy.mask_address)):
         conn.create_function(name, 1, lambda v, mask=mask: mask(ruts(v), known) if isinstance(v, str) else v, deterministic=True)
-    conn.create_function("rupe_is_known", 1, lambda v: re.sub(r"\D", "", v or "") in known or _plain(v or "") in others, deterministic=True)
+    conn.create_function("rupe_is_known", 1, lambda v: (digits := re.sub(r"\D", "", v or "")) in known or digits in hidden or _plain(v or "") in others, deterministic=True)
     # An id of a supplier that is also the number of a person: hidden, and the row stays (the ids must remain different)
     changed = conn.execute("update proveedores set doc = 'oculto-' || id where tipo_doc <> 'RUT' and rupe_is_known(doc)").rowcount
     for table in sorted(core.PUBLIC_TABLES):
