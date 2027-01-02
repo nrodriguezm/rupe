@@ -409,6 +409,19 @@ create table if not exists mayores_compras (
 );
 create index if not exists mayores_compras_anio on mayores_compras(anio, moneda, puesto);
 
+-- What the whole state bought by year and currency, without its sales (rupe/jobs/anuales.py). Amounts are not rounded: round them after adding.
+create table if not exists totales_anuales (
+  anio                             integer,
+  moneda                           text,
+  publicaciones                    integer not null,     -- implausible lines included, like lineas and total_sin_impuestos
+  publicaciones_sin_dudosas        integer not null,
+  lineas                           integer not null,
+  lineas_dudosas                   integer not null,
+  total_sin_impuestos              real,
+  total_sin_impuestos_sin_dudosas  real,
+  monto_lineas_dudosas             real
+);
+
 create table if not exists pipeline_runs (
   id           integer primary key,
   job_name     text not null,
