@@ -28,6 +28,8 @@ from rupe.transforms.documentos import normalize_rut, rut_valido
 from rupe.transforms.normalize import norm, unir_iniciales
 
 SQL_TIMEOUT_SECONDS = float(os.getenv("RUPE_SQL_TIMEOUT", "10"))
+EXTRAS_SECONDS = (1.5, 4.0)               # for what is added beside the rows of a query: at least, whatever the query took, and at most
+EXTRA_QUICK = 0.25                        # of each one of them, also when that time is over: a look by an index takes less
 SQL_MAX_ROWS = 200
 SQL_MAX_ROWS_HARD = 2000
 SQL_MAX_CELL_CHARS = 2000
@@ -63,7 +65,7 @@ INTERNAL_TABLES = frozenset({"documentos_personales", "raw_files", "raw_items", 
 PUBLIC_TABLES = frozenset("""
     publicaciones proveedores proveedor_nombres adjudicaciones items_llamado participantes relaciones adjuntos rupe_registro rupe_archivos
     ocds_archivos ocds_llamados ocds_items_llamado ocds_resultados ocds_adjudicaciones ocds_compradores compras recoleccion recoleccion_tramos cobertura_mensual
-    mayores_compras
+    mayores_compras totales_anuales
 """.split())
 PUBLIC_VIEWS = frozenset("""
     v_lineas v_adjudicaciones v_proveedor_anual v_comprador_anual v_comprador_proveedor v_cobertura_rupe v_cobertura_fuentes v_publicaciones_estado
@@ -160,7 +162,27 @@ def _authorizer(hidden, action, arg1, arg2, dbname, source):
     return sqlite3.SQLITE_DENY
 
 
-def _guarded(db_path, timeout_s: float) -> sqlite3.Connection:
+class _Clock:
+    """When the statements of a connection are stopped. It may be set again: what is added to a result has its own time."""
+
+    def __init__(self, seconds: float):
+        self.stopped = False
+        self.allow(seconds)
+
+    def allow(self, seconds: float) -> None:
+        self.deadline = time.monotonic() + seconds
+
+    def left(self) -> float:
+        return self.deadline - time.monotonic()
+
+    def check(self) -> int:
+        if self.left() >= 0:
+            return 0
+        self.stopped = True
+        return 1
+
+
+def _guarded(db_path, timeout_s: float, clock: _Clock | None = None) -> sqlite3.Connection:
     """Read-only connection with the authorizer and a deadline. Every tool query runs on one."""
     conn = connect_ro(db_path)
     conn.execute("pragma query_only = on")
@@ -176,8 +198,9 @@ def _guarded(db_path, timeout_s: float) -> sqlite3.Connection:
     hidden = _HIDDEN | {n for (n,) in conn.execute("select lower(name) from sqlite_master where type in ('table', 'view')")} \
         | {n for (n,) in conn.execute("select lower(name) from pragma_module_list")}
     conn.set_authorizer(partial(_authorizer, hidden))
-    deadline = time.monotonic() + timeout_s
-    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 2000)
+    clock = clock or _Clock(timeout_s)
+    clock.allow(timeout_s)
+    conn.set_progress_handler(clock.check, 2000)
     return conn
 
 
@@ -279,6 +302,12 @@ def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError
         hint = _column_hint(db_path, sql, message.split(":", 1)[-1].strip())
     elif re.search(r"\bilike\b", sql, re.I) and "syntax error" in low:
         hint = "SQLite has no ILIKE. LIKE already ignores the case of A-Z but not accents: use the *_norm columns (capitals without accents), or rupe_norm(column) like '%WORD%'"
+    elif "syntax error" in low and re.search(r"\bqualify\b", _unquoted(sql), re.I):
+        hint = ("QUALIFY is not SQLite: filter the window column (puesto) in an outer query or CTE, "
+                "select * from (select ..., row_number() over (partition by ... order by ...) as puesto from ...) where puesto <= 5")
+    elif "number of bindings" in low:
+        hint = ("the SQL has no ? placeholders: drop params, or write ? where each value goes (a ? between quotes is text)" if re.search(r"\buses 0\b", low)
+                else "params must have one value for each ? of the SQL, in order (a ? between quotes is text); for a list of values, rut in (select value from json_each(?)) with one JSON text")
     elif "syntax error" in low and re.search(r"\)\s*(?:union|intersect|except)\b|\b(?:union(?:\s+all)?|intersect|except)\s*\(", sql, re.I):
         hint = ("SQLite does not take parentheses around the branches of a UNION. Write select ... union all select ...; a branch with its own ORDER BY or LIMIT "
                 "goes in a subquery: select * from (select ... limit 5) union all select * from (select ... limit 5)")
@@ -372,15 +401,91 @@ def _without_years(sql: str) -> str | None:
     return f"{sql[:parts.end('head')]} {', '.join(kept)} {sql[parts.start('body'):parts.end('body')]}{group}"
 
 
-def _all_years(conn, sql: str, params, columns: list, rows: list) -> list[dict]:
-    """The totals of a result by year: a bot gave the years and not the total, which it must not add by hand. Asked of the database, so a count of distinct things is right too."""
+_TABLE_CONDITION = (r"(?:moneda\s*(?:=\s*'\w+'|in\s*\(\s*'\w+'(?:\s*,\s*'\w+')*\s*\))"
+                    r"|anio\s*(?:(?:=|>=?|<=?)\s*\d{4}|between\s+\d{4}\s+and\s+\d{4}|in\s*\(\s*\d{4}(?:\s*,\s*\d{4})*\s*\)))")
+_LINE_CONDITION = r"(?:es_venta\s*=\s*0|monto_dudoso\s*=\s*0)"
+_STATE_BODY = re.compile(rf"\s*from\s+v_adjudicaciones\s+where\s+({_LINE_CONDITION}|{_TABLE_CONDITION})((?:\s+and\s+(?:{_LINE_CONDITION}|{_TABLE_CONDITION}))*)\s*", re.I)
+_SANE_CASE = r"case\s+when\s+monto_dudoso\s*=\s*0\s+then\s+"
+_ONE_LEFT_OUT = re.compile(rf"sum\s*\(\s*case\s+when\s+monto_dudoso\s*=\s*0\s+and\s+publicacion_id\s*(?:<>|!=)\s*'(\w+)'\s+then\s+monto_sin_impuestos\s+end\s*\)", re.I)
+# a figure over the lines: the column of `totales_anuales` that has it, and the one when the query leaves the flagged lines out
+_STATE_FIGURES = [(re.compile(pattern, re.I), *columns) for pattern, *columns in (
+    (r"count\s*\(\s*\*\s*\)", "sum(lineas)", "sum(lineas - lineas_dudosas)"),
+    (r"count\s*\(\s*distinct\s+publicacion_id\s*\)", "sum(publicaciones)", "sum(publicaciones_sin_dudosas)"),
+    (rf"count\s*\(\s*distinct\s+{_SANE_CASE}publicacion_id\s+end\s*\)", "sum(publicaciones_sin_dudosas)", "sum(publicaciones_sin_dudosas)"),
+    (r"sum\s*\(\s*monto_dudoso\s*\)", "sum(lineas_dudosas)", "0"),
+    (r"sum\s*\(\s*monto_sin_impuestos\s*\)", "sum(total_sin_impuestos)", "sum(total_sin_impuestos_sin_dudosas)"),
+    (rf"sum\s*\(\s*{_SANE_CASE}monto_sin_impuestos\s+end\s*\)", "sum(total_sin_impuestos_sin_dudosas)", "sum(total_sin_impuestos_sin_dudosas)"),
+    (r"sum\s*\(\s*case\s+when\s+monto_dudoso\s*=\s*1\s+then\s+monto_sin_impuestos\s+end\s*\)", "sum(monto_lineas_dudosas)", "null"))]
+
+
+def _state_conditions(body: str) -> tuple[str, bool] | None:
+    """Of a query over every line of the State without its sales: its conditions on year and currency, and whether it leaves the flagged lines out. None: it has any other condition."""
+    if not (whole := _STATE_BODY.fullmatch(body)):
+        return None
+    found = re.findall(rf"{_LINE_CONDITION}|{_TABLE_CONDITION}", f"{whole[1]}{whole[2]}", re.I)
+    lines = {re.match(r"\w+", c)[0].lower() for c in found if re.match(r"es_venta|monto_dudoso", c, re.I)}
+    return (" and ".join(c for c in found if not re.match(r"es_venta|monto_dudoso", c, re.I)) or "1 = 1", "monto_dudoso" in lines) if "es_venta" in lines else None
+
+
+def _from_state_table(conn, whole: str, params) -> list | None:
+    """The answer to a query of `_without_years` read from `totales_anuales`, which has every line already added up: the same figures without reading the lines again.
+    None: it asks for something that the table does not have, or the table is not there."""
+    flat = _outline(whole)
+    parts = re.fullmatch(r"(?P<head>\s*select\b)(?P<items>.*?)(?P<body>\bfrom\b.*?)(?P<by>\bgroup\s+by\b.*)?", flat, re.I | re.S)
+    if params or not parts or not (found := _state_conditions(whole[parts.start("body"):parts.end("body")])):
+        return None
+    (where, sane), columns, start = found, [], parts.start("items")
+    for piece in parts["items"].split(","):
+        item, start = whole[start:start + len(piece)].strip(), start + len(piece) + 1
+        if m := re.fullmatch(r"moneda(?:\s+(?:as\s+)?(\w+))?", item, re.I):
+            columns.append(f'moneda as "{m[1] or item}"')
+            continue
+        m = re.fullmatch(r"(?P<figure>.*\))(?:\s*\bas\s+(?P<alias>\w+)|\s+(?P<bare>\w+)|)", item, re.I | re.S)
+        rounded = re.fullmatch(r"round\s*\(\s*(.*\))\s*(?:,\s*(\d))?\s*\)", m["figure"], re.I | re.S) if m else None
+        figure = rounded[1] if rounded else m["figure"] if m else ""
+        if one := _ONE_LEFT_OUT.fullmatch(figure):
+            value = (f"case when sum(publicaciones_sin_dudosas) > (select count(distinct publicacion_id) from v_adjudicaciones a where publicacion_id = '{one[1]}' and es_venta = 0 and monto_dudoso = 0 and {where}{{same}}) "
+                     f"then sum(total_sin_impuestos_sin_dudosas) - coalesce((select sum(monto_sin_impuestos) from v_adjudicaciones a where publicacion_id = '{one[1]}' and es_venta = 0 and monto_dudoso = 0 and {where}{{same}}), 0) end"
+                     ).replace("{same}", " and a.moneda is t.moneda" if parts["by"] else "")
+        else:
+            value = next((with_all if not sane else without for pattern, with_all, without in _STATE_FIGURES if pattern.fullmatch(figure)), None)
+        if value is None or '"' in item:
+            return None
+        columns.append(f"{f'round({value}, {rounded[2] or 0})' if rounded else value} as \"{m['alias'] or m['bare'] or item}\"")
+    try:
+        if not conn.execute("select 1 from totales_anuales limit 1").fetchone():
+            return None
+        return conn.execute(f"select {', '.join(columns)} from totales_anuales t where {where} {whole[parts.start('by'):parts.end('by')] if parts['by'] else ''}").fetchall()
+    except sqlite3.OperationalError as exc:
+        if "interrupted" in str(exc):
+            raise
+        return None                            # a copy made before that table existed
+
+
+def _adds_up(totals: list, columns: list, rows: list) -> bool:
+    """Are these totals the sum of the rows by year, each of them rounded? Otherwise the table was made from other lines than those there are now."""
+    names = [name.lower() for name in columns]
+    for total in totals:
+        keys = {k.lower(): total[k] for k in total.keys()}
+        where = {names.index(k): v for k, v in keys.items() if k in names and (isinstance(v, str) or k == "moneda")}
+        mine = [row for row in rows if all(row[i] == v for i, v in where.items())]
+        if not mine or any(k in names and names.index(k) not in where and abs((v or 0) - sum(row[names.index(k)] or 0 for row in mine)) > 0.51 * (len(mine) + 1) for k, v in keys.items()):
+            return False
+    return bool(totals)
+
+
+def _all_years(conn, sql: str, params, columns: list, rows: list) -> tuple[list[dict], bool]:
+    """The totals of a result by year, and whether they come from `totales_anuales`: a bot gave the years and not the total, which it must not add by hand. Never the sum of the rows: a count of distinct
+    things, or a rounded amount, is not."""
     years = {row[i] for row in rows for i, name in enumerate(columns) if name.lower() == "anio"}
     if len(years) < 2 or not (query := _without_years(sql)):
-        return []
+        return [], False
     try:
-        return [{k: _cell(r[k])[0] for k in r.keys()} for r in conn.execute(query, params if params is not None else [])]
+        found = _from_state_table(conn, query, params)
+        ready = found is not None and _adds_up(found, columns, rows)
+        return [{k: _cell(r[k])[0] for k in r.keys()} for r in (found if ready else conn.execute(query, params if params is not None else []))], ready
     except (sqlite3.Error, ValueError):        # no time left: the result is worth more than its total
-        return []
+        return [], False
 
 
 def _flagged_lines(rows) -> list[dict]:
@@ -394,8 +499,8 @@ def _flagged_lines(rows) -> list[dict]:
     return list(years.values())
 
 
-def _flagged_by_year(conn, sql: str, params) -> list[dict]:
-    """The flagged lines of a query of v_adjudicaciones by year, with its own filters."""
+def _flagged_by_year(conn, sql: str, params, ready: bool = False) -> list[dict]:
+    """The flagged lines of a query of v_adjudicaciones by year, with its own filters. `ready`: its totals were in `totales_anuales`, and these are too."""
     if not re.search(r"\bv_adjudicaciones\b", sql, re.I) or _filters_dubious(sql) or not _without_years(sql):
         return []
     parts = _BY_GROUP.fullmatch(_outline(sql))
@@ -405,6 +510,13 @@ def _flagged_by_year(conn, sql: str, params) -> list[dict]:
     if ("?" in items or re.search(r"\bmonto_dudoso\b", sql[:parts.start("items")] + sql[parts.end("items"):], re.I) or re.search(r"\biif\s*\(", items, re.I)
             or re.search(r"\b(?:inciso|unidad|proveedor|rut|descripcion|objeto|tipo_|es_venta|posible_|numero|fecha|estado|fuente)", conditions, re.I)):
         return []
+    body = sql[parts.start("body"):parts.end("body")]
+    if ready and (state := _state_conditions(body)):
+        try:
+            if found := conn.execute(f"select anio, moneda, lineas_dudosas, round(monto_lineas_dudosas, 2) as monto_lineas_dudosas from totales_anuales where {state[0]}").fetchall():
+                return _flagged_lines(found)
+        except sqlite3.Error:                  # no time left
+            return []
     try:
         return _flagged_lines(conn.execute(f"{sql[:parts.end('head')]} anio, moneda, sum(monto_dudoso) as lineas_dudosas, round(sum(case when monto_dudoso = 1 then monto_sin_impuestos end), 2) as monto_lineas_dudosas "
                                            f"{sql[parts.start('body'):parts.end('body')]} group by anio, moneda", params if params is not None else []).fetchall())
@@ -441,7 +553,7 @@ def _rank_aliases(plain: str) -> set | None:
 
 
 _PER_ROW_RANK = re.compile(r"\bpartition\s+by\b[^()]*\b(?:publicacion_id|proveedor_id|proveedor|rut)\b", re.I)
-_COMPARED = re.compile(r"(?<![\w.])(?:\w+\.)?(\w+)\s*(?:[<>=!]|between\b|in\s*\()", re.I)
+_COMPARED = re.compile(r"(?<![\w.])(?:\w+\.)?(\w+)(?:\s*[<>=!]|\s+(?:between\b|in\s*\())", re.I)            # min( is no column m
 _COLUMNS_COMPARED = frozenset("""anio fecha moneda es_venta monto_dudoso monto_sin_impuestos inciso inciso_norm unidad_ejecutora unidad_norm rut proveedor_id proveedor posible_persona_fisica publicacion_id id pid clase estado
     fuente tipo_procedimiento numero objeto descripcion original_id compras_fts""".split())
 
@@ -475,6 +587,17 @@ def _with_every_row(sql: str) -> tuple[str | None, bool]:
         if {name.lower() for name in _COMPARED.findall(plain)} - _COLUMNS_COMPARED:          # the place under this name or another one
             return None, True
     return sql[:len(flat)], cut
+
+
+def _returns_every_row(sql: str, returned: int, more: bool) -> bool:
+    """Are the rows returned all that there are? No limit cut them, and no place (puesto <= 5) is asked for."""
+    if more or _limit_may_cut(sql, returned):
+        return False
+    plain = _unquoted(sql)
+    if not _RANKS.search(plain):
+        return True
+    compared = {name.lower() for name in _COMPARED.findall(plain)}
+    return not compared & (_rank_aliases(plain) or set()) and compared <= _COLUMNS_COMPARED
 
 
 def _over_every_row(conn, every: str, params, columns: list, then: str) -> list:
@@ -522,7 +645,9 @@ def _ties(conn, sql: str, params, columns: list, rows: list, more: bool) -> tupl
     try:
         every, cut = _with_every_row(sql)
         amounts = sorted({total for _, total in largest}, reverse=True)
-        if every is None or len(amounts) > MOST_AMOUNTS and (cut or more):
+        if _returns_every_row(sql, len(rows), more):
+            pass
+        elif every is None or len(amounts) > MOST_AMOUNTS and (cut or more):
             warning = _MORE_TIES
         elif cut or more:
             same = " or ".join(f"abs(c{amount} - ({total!r})) < 0.006" for total in amounts)
@@ -595,6 +720,45 @@ def _per_purchase(conn, sql: str, params, columns: list, rows: list, more: bool)
 
 
 _INTENDENCIA_ALONE = re.compile(r"\binciso_norm\s*=\s*'(INTENDENCIA DE [A-Z ]+)'", re.I)
+
+
+def _without_the_junta(conn, sql: str, params, columns: list, rows: list) -> dict | None:
+    """Counts of `compras` by inciso_norm = 'INTENDENCIA DE X' alone, asked again without the Junta Departamental: 209 'sin efecto' of both were given as the Intendencia's, which had 206.
+    None: another kind of query, or the Junta has nothing in it."""
+    plain = _unquoted(sql)
+    if (len(found := list(_INTENDENCIA_ALONE.finditer(sql))) != 1 or "--" in sql or "/*" in sql or len(rows) > SQL_LIST_PURCHASES or not re.search(r"\b(?:count|sum)\s*\(", plain, re.I) or re.search(r"\bor\b|\bnot\s+(?:\w+\.)?inciso_norm\b", plain, re.I)
+            or {t.lower() for t in re.findall(r"\b(?:from|join)\s+(\w+)", plain, re.I)} - {"compras", "compras_fts"}):
+        return None
+    where = found[0]
+    prefix = m[0] if (m := re.search(r"\w+\.$", sql[:where.start()])) else ""
+    try:
+        alone = [[_cell(v)[0] for v in row] for row in conn.execute(f"{sql[:where.end()]} and {prefix}unidad_norm = '{where[1]}'{sql[where.end():]}", params if params is not None else []).fetchmany(SQL_LIST_PURCHASES + 1)]
+    except (sqlite3.Error, ValueError):        # no time left
+        return None
+    return {"unidad_norm": where[1].upper(), "columns": columns, "rows": alone} if alone and alone != rows else None
+
+
+def _suppliers_sentence(conn, sql: str, params, rows: list) -> str | None:
+    """How many suppliers a ranking of them has, over every one: its rows were counted (1.410), and one of them was 538 natural persons together."""
+    parts = _BY_GROUP.fullmatch(flat := _outline(sql))
+    if len(rows) < 2 or not parts or len(re.findall(r"\bselect\b", flat, re.I)) != 1 or re.search(r"\b(?:union|intersect|except|having|window)\b", flat, re.I):
+        return None
+    items, body = _unquoted(sql)[parts.start("items"):parts.end("items")], sql[parts.start("body"):parts.end("body")]
+    by = {w.lower() for w in re.findall(r"[a-z_]\w*", _unquoted(sql)[parts.start("by"):parts.end("by")], re.I)}
+    places = {items.count("?"), _unquoted(sql)[parts.start("tail"):].count("?")}
+    if (not re.fullmatch(r"from\s+v_adjudicaciones\s+where\b.*", body.strip(), re.I | re.S) or not by & {"proveedor_id", "proveedor", "rut"} or by & {"publicacion_id", "anio", "fecha", "inciso", "inciso_norm", "unidad_norm", "unidad_ejecutora"}
+            or places != {0} or re.search(r"\b(?:rut|proveedor_id|proveedor|posible_persona_fisica)\b", _unquoted(body), re.I)):        # of some suppliers only
+        return None
+    grouped = "moneda" in by or _one_currency(sql)
+    try:
+        found = conn.execute(f"{sql[:parts.end('head')]} {'moneda' if grouped else 'null'}, count(distinct case when posible_persona_fisica = 0 then proveedor_id end), count(distinct case when posible_persona_fisica = 1 then proveedor_id end), count(*) "
+                             f"{body}\n{' group by moneda order by count(distinct proveedor_id) desc' if grouped else ''}", params if params is not None else []).fetchall()
+    except (sqlite3.Error, ValueError):        # no time left
+        return None
+    return " ".join(f"{f'En {_in_currency(currency)}, ' if grouped else 'En total, '}{_n(firms + people)} {'proveedor' if firms + people == 1 else 'proveedores distintos'}: {_n(firms)} {'empresa u organismo' if firms == 1 else 'empresas y organismos'}"
+                    f" y {_n(people)} {'persona física' if people == 1 else 'personas físicas'}." for currency, firms, people, _ in found if firms + people) or None
+
+
 _PEOPLE = "(PERSONAS FISICAS)"
 
 
@@ -1002,7 +1166,7 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
         raise ToolError("not_allowed", "the internal tables of the full-text indexes cannot be read", _FTS_HINT)
     max_rows = max(1, min(int(max_rows), SQL_MAX_ROWS_HARD))
     timeout_s = SQL_TIMEOUT_SECONDS if timeout_s is None else float(timeout_s)
-    conn = _guarded(db_path, timeout_s)
+    conn = _guarded(db_path, timeout_s, clock := _Clock(timeout_s))
     started = time.perf_counter()
     try:
         try:
@@ -1029,10 +1193,20 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             "truncated": more, "cells_truncated": cut,
             "query_ms": round((time.perf_counter() - started) * 1000, 1),
         }
-        notes = []
+        # The query succeeded. What is added to its rows has its own time, and is left out when it ends.
+        notes, no_time, end = [], [], time.monotonic() + min(EXTRAS_SECONDS[1], max(EXTRAS_SECONDS[0], clock.left()))
+
+        def extra(name: str, work: Callable, *args):
+            clock.stopped = False
+            clock.allow(max(EXTRA_QUICK, end - time.monotonic()))
+            found = work(*args)
+            if clock.stopped:
+                no_time.append(name)
+            return found
+
         dated = re.search(r"\banio\b|\bfecha", sql, re.I) is not None
         figures = re.search(r"\b(?:v_adjudicaciones|compras)\b", sql, re.I) is not None and (not rows or re.search(r"\b(?:sum|count)\s*\(", sql, re.I) is not None)
-        years, covered = _coverage_of_query(conn, sql, params) if dated or figures else ([], None)
+        years, covered = extra("cobertura", _coverage_of_query, conn, sql, params) if dated or figures else ([], None)
         if years and dated:
             result["anios_parciales"] = years
             notes.append("anios_parciales: what the data has of these years, which have no yearly file yet. If the answer touches one, copy its phrase")
@@ -1044,7 +1218,7 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
         if "numero" in result["columns"] and any(row[result["columns"].index("numero")] is None for row in rows):
             notes.append(f"numero null = {_NO_NUMBER}, never with the number of another row")
         columns = result["columns"]
-        known, absent = _asked_ruts(conn, f"{sql} {params}") if not rows or "rut" in columns else ([], [])
+        known, absent = extra("ruts_de_la_consulta", _asked_ruts, conn, f"{sql} {params}") if not rows or "rut" in columns else ([], [])
         if absent:
             notes.append(f"RUT {', '.join(absent)}: in no table. It may be hidden: {_HIDDEN_RUT}")
         shown = {row[columns.index("rut")] for row in rows} if rows and known else set()
@@ -1057,10 +1231,11 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             result["ruts_sin_filas"] = known
             notes.append("ruts_sin_filas: RUTs that are known here and not hidden, and have no row with the filters of this query (adjudicaciones_en_total: their awards with any buyer and year). "
                          "That is the answer, and final: do not look for them by name")
-        if not more and not _limit_may_cut(sql, len(rows)) and (total := _all_years(conn, sql, params, columns, rows)):
+        if not more and not _limit_may_cut(sql, len(rows)) and (years_total := extra("totales_de_la_consulta", _all_years, conn, sql, params, columns, rows))[0]:
+            total, ready = years_total
             result["totales_de_la_consulta"] = total
             notes.append("totales_de_la_consulta: the same query for all its years together. An answer with the years gives this count and total too")
-            if flagged := _flagged_by_year(conn, sql, params):
+            if flagged := extra("lineas_dudosas_por_anio", _flagged_by_year, conn, sql, params, ready):
                 result["lineas_dudosas_por_anio"] = flagged
                 notes.append("lineas_dudosas_por_anio: the flagged lines of each year in all the currencies of this query. How many there are is said only from here, never as a range")
         if _cuts_a_ranking(sql, len(rows)):
@@ -1081,13 +1256,13 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             notes.append("ruts_omitidos: RUTs taken out of these rows (null), because the name beside each was of another supplier: max() and min() take the name and the RUT each on its own. It does not mean that the supplier has no RUT. "
                          "For the pairs group by proveedor_id, or take them from proveedores_por_publicacion")
         if rows and "publicacion_id" in columns and (left_out or _takes_one_supplier(sql)):
-            if several := _by_supplier(conn, [row[columns.index("publicacion_id")] for row in rows]):
+            if several := extra("proveedores_por_publicacion", _by_supplier, conn, [row[columns.index("publicacion_id")] for row in rows]):
                 result["proveedores_por_publicacion"] = several[:SUBLIST_MAX]
                 notes.append("some of these purchases have several suppliers: take each name with its own amount from proveedores_por_publicacion (without taxes, every line of the purchase), "
                              "never one name with the amount of all" + (f". It is CUT: only the first {SQL_LIST_PURCHASES} purchases and {SUBLIST_MAX} rows were looked at" if len(several) > SUBLIST_MAX or len({row[columns.index("publicacion_id")] for row in rows}) > SQL_LIST_PURCHASES else ""))
         ids = list(dict.fromkeys(i for row in rows if isinstance(i := row[columns.index("publicacion_id")], str))) if "publicacion_id" in columns else []
-        per_purchase, purchases_total = _per_purchase(conn, sql, params, columns, rows, more)
-        ties, more_ties = ([], None) if per_purchase else _ties(conn, sql, params, columns, rows, more)
+        per_purchase, purchases_total = extra("totales_por_publicacion", _per_purchase, conn, sql, params, columns, rows, more)
+        ties, more_ties = ([], None) if per_purchase else extra("empates", _ties, conn, sql, params, columns, rows, more)
         if ties:
             result["empates"] = ties
             notes.append("empates: purchases of the same amount among the largest, looked for in every row of the query, also those after its limit: an answer that gives one cites them all, each with its link (enlaces)")
@@ -1104,12 +1279,19 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
         if places and people:
             result["puestos"], result["personas_fisicas"] = places, people
             notes.append("puestos: the suppliers of this ranking with their place. The natural persons together (personas_fisicas) are no supplier and have no place: give them apart, after the list, and number the others as in puestos")
-        if state := _largest_of_years(conn, sql, columns, rows):
+        if state := extra("mayores_compras_por_anio", _largest_of_years, conn, sql, columns, rows):
             result["mayores_compras_frase"] = _largest_sentence(state, {int(phrase[:4]) for phrase in years if "es parcial" in phrase})
             result["mayores_compras_por_anio"] = state
             notes.append("mayores_compras_frase: the largest purchase of each year and currency, every year: an answer that names largest purchases copies all its lines, each with its link, and drops no year nor currency")
             notes.append(f"mayores_compras_por_anio: the {YEAR_LARGEST} largest purchases of the whole State in each year and currency (pesos and dollars), with their cita: cite from here, without another query. The ten of each are in the table mayores_compras")
+        first: dict = {}
+        if rows and (said := extra("proveedores_frase", _suppliers_sentence, conn, sql, params, rows)):
+            first["proveedores_frase"] = said
+            notes.append("proveedores_frase (first of all): how many suppliers the query has, over every one: copy it. The number of rows (filas, row_count) is not that of suppliers when the natural persons are one row")
         if figures and rows and (both := _INTENDENCIA_ALONE.search(sql)) and not re.search(r"\bunidad_(?:norm|ejecutora)\b", sql, re.I):
+            if not more and (alone := extra("solo_la_intendencia", _without_the_junta, conn, sql, params, columns, rows)):
+                first["solo_la_intendencia"] = alone
+                notes.append("solo_la_intendencia (first of all): this query for the Intendencia alone, without the Junta Departamental: for 'la Intendencia' copy these rows, not rows")
             notes.append(f"this query takes in the Junta Departamental too, the legislature. For the Intendencia alone add unidad_norm = '{both[1]}'")
         if warned := {i: _WARNINGS[i] for row in rows for i in row if isinstance(i, str) and i in _WARNINGS}:
             result["avisos_por_publicacion"] = warned
@@ -1117,16 +1299,16 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
         if ids and "inciso" in columns and (nobody := list(dict.fromkeys(row[columns.index("publicacion_id")] for row in rows if row[columns.index("inciso")] is None))):
             result["sin_comprador"] = nobody[:SQL_LIST_PURCHASES]
             notes.append(f"sin_comprador: purchases whose inciso is null: say '{_NO_BUYER}', never the buyer of another row")
-        if ids and _names_by_an_item(sql) and (items := _items_of(conn, ids[:SQL_LIST_PURCHASES], "objeto" in sql.lower())):
+        if ids and _names_by_an_item(sql) and (items := extra("rubro_principal_por_publicacion", _items_of, conn, ids[:SQL_LIST_PURCHASES], "objeto" in sql.lower())):
             result["rubro_principal_por_publicacion"] = items
             notes.append("rubro_principal_por_publicacion: the item with most of the money of each purchase of several items and no objeto, and its share (rubro_principal_pct). Name the purchase by it: the text in the row may begin with a minor one"
                          + (f". Only the first {SQL_LIST_PURCHASES} purchases were looked at" if len(ids) > SQL_LIST_PURCHASES else ""))
-        if rows and (links := _links(conn, [*_ids_of_ties(ties, columns, rows), *_ids_without_link(sql, params, columns, rows)], most=SQL_LIST_PURCHASES + len(_ids_of_ties(ties, columns, rows)))):
+        if rows and (links := extra("enlaces", _links, conn, [*_ids_of_ties(ties, columns, rows), *_ids_without_link(sql, params, columns, rows)], SQL_LIST_PURCHASES + len(_ids_of_ties(ties, columns, rows)))):
             result["enlaces"] = links
             notes.append("enlaces: the link of the publications that have none in their row, or that the query names: whoever cites one puts its link beside it")
         if rows and re.search(r"\bsum\s*\(", sql, re.I) and _one_currency(sql):
             # last: it may use up the time
-            others = _other_currencies(conn, sql, params)
+            others = extra("otras_monedas", _other_currencies, conn, sql, params)
             if others:
                 result["otras_monedas"] = others[:OTHER_CURRENCIES]
                 if len(others) > OTHER_CURRENCIES:
@@ -1134,9 +1316,12 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
                 notes.append("otras_monedas: this query keeps one currency; the same filters have these purchases in others, the largest of each in mayor. Unless the question is about one currency only, give them too, and say of which currency is 'the largest'")
             elif others is None:
                 notes.append("this query keeps one currency: there may be purchases in others. Unless the question is about that one only, ask for them too, and say of which currency is 'the largest'")
+        if no_time:
+            result["extras_omitidos"] = no_time
+            notes.append("extras_omitidos: these additions had no time and are missing: that is unknown, not 'none'. The rows are whole")
         if notes:
             result["note"] = ". ".join(notes)
-        return result
+        return first | result
     finally:
         conn.close()
 
@@ -1622,8 +1807,9 @@ def _day(iso: str) -> str:
 def _coverage(conn, buyer: tuple[str, list] | None = None, dates: tuple = (None, None)) -> dict:
     """Dates covered, and which years are partial. `buyer`: a condition on compras, for the date of its own last outcome. `dates`: those asked for, for the sentence."""
     # the files bring a few calls of years before the first one, which cover nothing
-    low, high = conn.execute("select min(fecha), max(fecha) from compras where anio >= (select min(anio) from compras where clase = 'resultado')").fetchone()
     present, files = _years_of(conn)
+    # the + keeps to the index of the date: by that of the year, and with min() and max() together, it reads the whole table
+    low, high = (conn.execute(f"select min(fecha) from (select fecha from compras where fecha is not null and +anio >= ? order by fecha {order} limit 1)", (present[0] if present else None,)).fetchone()[0] for order in ("asc", "desc"))
     first, last = (int(iso[:4]) if (iso := _iso(day, "date")) else None for day in dates)
     out = {"frase": coverage_phrase(conn, present, files, lambda y: (first is None or y >= first) and (last is None or y <= last)), "fecha_min": low, "fecha_max": high, "anios_completos": [y for y, gaps in files.items() if not gaps]}
     last = conn.execute("select max(fecha) from compras where clase = 'resultado'" + (f" and {buyer[0]}" if buyer else ""), buyer[1] if buyer else []).fetchone()[0]
@@ -1708,6 +1894,7 @@ _NOTES = [
     "known when that page was captured; otherwise nothing tells them from another purchase. Their lines are the extension alone, already in the totals: never "
     "add relaciones.monto.",
     "mayores_compras has the ten largest purchases of each year and currency of the whole State (puesto, total_sin_impuestos without flagged lines, buyer, que, empate_con, source_url): read it, do not rank every line.",
+    "totales_anuales has what the whole State bought by year and currency, sales apart, already added up: publicaciones, total_sin_impuestos and lineas with the flagged lines in, the columns _sin_dudosas without them. Amounts are not rounded.",
     "participantes (offers that lost included) exists only for the pages: the files name the winners only.",
 ]
 
@@ -1915,7 +2102,10 @@ def _parts_of_a_search(groups: list[dict]) -> tuple[list[dict], list[dict]]:
     states, agencies = {}, {}
     for g in groups:
         states[g["clase"], g["estado"]] = states.get((g["clase"], g["estado"]), 0) + g["n"]
-        units = agencies.setdefault(norm(g["inciso"] or ""), (g["inciso"], {}))[1]
+        # the Junta Departamental, which the source files under its Intendencia, is a buyer of its own here as in the other tools
+        apart = norm(g["inciso"] or "").startswith("INTENDENCIA DE ") and norm(g["unidad_ejecutora"] or "").startswith("JUNTA DEPARTAMENTAL")
+        name = g["unidad_ejecutora"] if apart else g["inciso"]
+        units = agencies.setdefault(norm(name or ""), (name, {}))[1]
         unit = units.setdefault(norm(g["unidad_ejecutora"] or ""), {"unidad_ejecutora": g["unidad_ejecutora"], "n": 0})
         unit["n"] += g["n"]
     by_state = [{"clase": clase, "estado": estado, "n": n} for (clase, estado), n in sorted(states.items(), key=lambda s: (-s[1], s[0][0] or "", s[0][1] or ""))]
@@ -2205,6 +2395,21 @@ def _check_arguments(tool: Tool, arguments: dict) -> dict:
     return clean
 
 
+_UYI = "UYI: unidad indexada, y la fuente no dice cuál (un mismo código para UR y UI). Escribir 'UYI', nunca 'UI' ni 'UR'"
+
+
+def _label_uyi(value) -> bool:
+    """Put `moneda_etiqueta` in every row in UYI, which a bot wrote as 'UI'. Is there any, also as the name of a field or in a cell?"""
+    if isinstance(value, dict):
+        found = any([_label_uyi(v) for v in value.values()]) or "UYI" in value
+        if value.get("moneda") == "UYI":
+            value["moneda_etiqueta"] = "UYI (unidad indexada; la fuente no dice si es UR o UI)"
+        return found
+    if isinstance(value, (list, tuple)):
+        return any([_label_uyi(v) for v in value])
+    return value == "UYI"
+
+
 def call_tool(name: str, arguments: dict | None = None) -> dict:
     """Run a tool by name. Never raises: failures come back as {"error": {...}}."""
     started = time.perf_counter()
@@ -2215,6 +2420,8 @@ def call_tool(name: str, arguments: dict | None = None) -> dict:
         if arguments is not None and not isinstance(arguments, dict):
             raise ToolError("invalid_arguments", "arguments must be an object")
         result = tool.fn(**_check_arguments(tool, arguments or {}))
+        if tool.fn is not describe_schema and _label_uyi(result):          # that one is shared between calls, and its notes say it
+            result["moneda_uyi_nota"] = _UYI
     except ToolError as exc:
         result = exc.to_dict()
     except sqlite3.Error as exc:

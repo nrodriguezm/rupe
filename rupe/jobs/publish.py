@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from rupe import db, settings
-from rupe.jobs import cobertura, mayores
+from rupe.jobs import anuales, cobertura, mayores
 from rupe.tools import core, privacy
 from rupe.transforms.normalize import norm
 
@@ -173,6 +173,7 @@ def publish(source: Path, target: Path) -> dict:
         largest = mayores.build(conn)        # from the masked texts, and also when the database was loaded by an earlier version
         conn.row_factory = None
         months = cobertura.build(conn)
+        totals = anuales.build(conn)
         unknown = [n for (n,) in conn.execute("select name from sqlite_master where type = 'table' and name not like 'sqlite_%'")
                    if n not in core.PUBLIC_TABLES and not core.is_index_table(n)]
         if unknown:
@@ -190,7 +191,7 @@ def publish(source: Path, target: Path) -> dict:
         for leftover in staging.iterdir():
             leftover.unlink()
         staging.rmdir()
-    return {"file": str(target), "bytes": target.stat().st_size, "masked_values": masked, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows, "mayores_compras": largest, "cobertura_mensual": months}
+    return {"file": str(target), "bytes": target.stat().st_size, "masked_values": masked, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows, "mayores_compras": largest, "cobertura_mensual": months, "totales_anuales": totals}
 
 
 def _cmd(args) -> int:
