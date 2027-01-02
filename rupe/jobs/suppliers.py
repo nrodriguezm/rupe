@@ -116,7 +116,8 @@ def load_register(conn, path: Path, source_url: str | None = None, downloaded: s
     for _pais, tipo, _doc in out:
         tipos[tipo] = tipos.get(tipo, 0) + 1
     conn.execute("delete from rupe_registro")
-    conn.executemany("insert into rupe_registro values (?,?,?,?,?,?,?,?,?,?)", out.values())
+    conn.executemany("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, localidad, departamento, estado) "
+                     "values (?,?,?,?,?,?,?,?,?,?)", out.values())
     conn.execute("insert into rupe_archivos (archivo, mes, source_url, descargado, sha256, bytes, filas) values (?,?,?,?,?,?,?)",
                  (path.name, _month(path.name), source_url, downloaded, hashlib.sha256(data).hexdigest(), len(data), len(out)))
     conn.commit()

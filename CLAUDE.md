@@ -13,6 +13,7 @@ Guidance for agents working in this repo. [README.md](README.md) has the command
 - A new table goes in `PUBLIC_TABLES` or `INTERNAL_TABLES` of `rupe/tools/core.py`. The HTTP server serves only the copy of `rupe publish`.
 - Natural persons: `posible_persona_fisica()` in `rupe/transforms/documentos.py` decides; over-flagging is the safe side. A flagged supplier keeps its name and loses its RUT in
   the served copy, unless `RUPE_MASK=0` (private deployments; the default masks, and both modes are tested). A new column that can hold a document number must be handled in `rupe/jobs/publish.py`, with a test.
+  `documento_tipo`, `documento_numero`: filled only there, and only with `RUPE_MASK=0`.
 - Tool results only gain fields: a chatbot depends on them.
 
 ## Where things are

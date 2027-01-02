@@ -80,6 +80,8 @@ create table if not exists proveedores (
   ultima_fecha            text,
   rupe_estado             text,              -- from the register, null when it was not loaded or has no such RUT
   en_rupe                 integer,           -- 1 = the RUT is in the register (`nombre` is the register's), 0 = it is not, null = no RUT or no register
+  documento_tipo          text,              -- this pair: the document of who has no RUT. Filled only in a copy published with RUPE_MASK=0, null everywhere else
+  documento_numero        text,
   unique (tipo_doc, doc)
 );
 create index if not exists proveedores_rut on proveedores(rut);
@@ -189,6 +191,8 @@ create table if not exists rupe_registro (
   localidad               text,
   departamento            text,
   estado                  text,              -- ACTIVO | EN INGRESO | BAJA DGI | BAJA VOLUNTARIA
+  documento_tipo          text,              -- as in proveedores, and only for who is there too
+  documento_numero        text,
   primary key (pais, tipo_doc, identificacion)
 ) without rowid;
 create unique index if not exists rupe_registro_rut on rupe_registro(rut);
@@ -464,7 +468,7 @@ select 'pagina' as fuente, a.id as linea_id, a.publicacion_id, p.fecha, p.anio, 
        a.moneda, 0 as moneda_inferida, a.proveedor_id, v.nombre as proveedor, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
        (coalesce(p.tipo_procedimiento, '') like 'Venta/Arrendamiento%' or coalesce(a.precio_unitario, 0) < 0) as es_venta,
        coalesce(abs(coalesce(a.cantidad * a.precio_unitario, a.monto_total)) >= case a.moneda when 'UYU' then 3e9 when 'USD' then 1.5e8 when 'EUR' then 1.5e8 end, 0) as monto_dudoso,
-       p.source_url
+       p.source_url, v.documento_tipo, v.documento_numero
 from adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
 where p.fuente_lineas = 'pagina' and p.estado like 'adjudicada%'
 union all
@@ -475,7 +479,7 @@ select 'archivo', a.id, a.publicacion_id, p.fecha, p.anio, p.tipo_procedimiento,
        coalesce(a.moneda, 'USD'), a.moneda is null, a.proveedor_id, v.nombre, v.rut, v.tipo_doc, v.posible_persona_fisica, v.en_rupe, p.cuadra,
        (coalesce(p.tipo_procedimiento, '') like 'Venta/Arrendamiento%' or coalesce(a.precio_unitario, 0) < 0),
        coalesce(abs(a.monto_sin_impuestos) >= case coalesce(a.moneda, 'USD') when 'UYU' then 3e9 when 'USD' then 1.5e8 when 'EUR' then 1.5e8 end, 0),
-       p.source_url
+       p.source_url, v.documento_tipo, v.documento_numero
 from ocds_adjudicaciones a join compras p on p.id = a.publicacion_id left join proveedores v on v.id = a.proveedor_id
 where p.fuente_lineas = 'archivo' and p.estado like 'adjudicada%';
 
@@ -486,7 +490,7 @@ create view v_proveedor_anual as
 select proveedor_id, rut, proveedor, posible_persona_fisica, anio, moneda,
        count(distinct publicacion_id) as publicaciones, count(*) as lineas, round(sum(monto_sin_impuestos), 2) as total_sin_impuestos,
        case when count(*) = count(monto_con_impuestos) then round(sum(monto_con_impuestos), 2) end as total_con_impuestos,
-       sum(monto_dudoso) as lineas_dudosas
+       sum(monto_dudoso) as lineas_dudosas, documento_tipo, documento_numero
 from v_adjudicaciones where es_venta = 0 group by proveedor_id, rut, anio, moneda;
 
 drop view if exists v_comprador_anual;
@@ -503,7 +507,7 @@ create view v_comprador_proveedor as
 select inciso_norm, inciso, proveedor_id, rut, proveedor, posible_persona_fisica, anio, moneda,
        count(distinct publicacion_id) as publicaciones, round(sum(monto_sin_impuestos), 2) as total_sin_impuestos,
        case when count(*) = count(monto_con_impuestos) then round(sum(monto_con_impuestos), 2) end as total_con_impuestos,
-       sum(monto_dudoso) as lineas_dudosas
+       sum(monto_dudoso) as lineas_dudosas, documento_tipo, documento_numero
 from v_adjudicaciones where es_venta = 0 group by inciso_norm, proveedor_id, rut, anio, moneda;
 
 -- How much of what was awarded goes to RUTs of the register. The served copy has no RUT of possible natural persons: they are told by tipo_doc, so that

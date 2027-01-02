@@ -2,7 +2,8 @@
 
 It is made from a snapshot, without the internal tables (documentos_personales, raw_files, raw_items, pipeline_runs),
 with every C.I. number removed from the free text, without the RUT of any possible natural person, and packed again, so that no deleted page is left in the file. A query
-cannot get out of it what it does not hold. With RUPE_MASK=0 the numbers and texts stay as in the full database, and only the internal tables are left out. Run it after each load; the file is replaced in one step.
+cannot get out of it what it does not hold. With RUPE_MASK=0 the numbers and texts stay as in the full database, only the internal tables are left out,
+and the suppliers without a RUT get the number of their document (`_give_documents`). Run it after each load; the file is replaced in one step.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from urllib.parse import unquote
 from rupe import db, settings
 from rupe.jobs import anuales, cobertura, mayores
 from rupe.tools import core, privacy
+from rupe.transforms.documentos import PERSONALES
 from rupe.transforms.normalize import norm
 
 # Ids, dates, addresses of files and RUTs: a masked digit would break them, and they are not free text.
@@ -92,7 +94,21 @@ def _hide_ruts(conn) -> tuple[frozenset, dict]:
         **{t: f"update {t} set proveedor_rut = null where rupe_is_hidden(proveedor_rut)" for t in ("adjudicaciones", "ocds_adjudicaciones")}}
     changed = {table: conn.execute(statement).rowcount for table, statement in rows.items()}
     conn.execute("update rupe_registro set localidad = null where posible_persona_fisica = 1")
+    for table in ("proveedores", "rupe_registro"):           # never filled in the full database: whatever it holds does not leave
+        conn.execute(f"update {table} set documento_tipo = null, documento_numero = null where documento_tipo is not null or documento_numero is not null")
     return hidden, changed
+
+
+def _give_documents(conn) -> int:
+    """Only with RUPE_MASK=0, and before the internal tables go: the document of each supplier without a RUT, never in `rut`, which other databases join on.
+    In the register, only for who is a supplier too: the other individuals in it keep their opaque reference. Returns how many suppliers got one."""
+    kinds = ", ".join(f"'{k}'" for k in sorted(PERSONALES))
+    conn.execute(f"""update proveedores set documento_tipo = tipo_doc, documento_numero = case when tipo_doc in ({kinds}) then
+        (select d.numero from documentos_personales d where d.id = cast(substr(doc, 3) as integer) and d.tipo_doc = proveedores.tipo_doc and doc = 'P-' || d.id) else doc end where rut is null""")
+    conn.execute("update proveedores set documento_tipo = null where documento_numero is null")
+    conn.execute("""update rupe_registro set (documento_tipo, documento_numero) =
+        (select p.documento_tipo, p.documento_numero from proveedores p where p.tipo_doc = rupe_registro.tipo_doc and p.doc = identificacion) where rut is null""")
+    return conn.execute("select count(documento_numero) from proveedores").fetchone()[0]
 
 
 def _redact(conn, known: frozenset, hidden: frozenset = frozenset(), others: frozenset = frozenset()) -> int:
@@ -163,6 +179,7 @@ def publish(source: Path, target: Path) -> dict:
         conn.execute("pragma foreign_keys = off")
         conn.execute("pragma temp_store = file")
         others = _other_documents(conn) if masked else frozenset()
+        documents = 0 if masked else _give_documents(conn)
         for table in core.INTERNAL_TABLES:
             conn.execute(f"drop table if exists {table}")
         hidden, hidden_rows = _hide_ruts(conn) if masked else (frozenset(), {})
@@ -192,7 +209,7 @@ def publish(source: Path, target: Path) -> dict:
         for leftover in staging.iterdir():
             leftover.unlink()
         staging.rmdir()
-    return {"file": str(target), "bytes": target.stat().st_size, "masking": masked, "masked_values": changed, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows, "mayores_compras": largest, "cobertura_mensual": months, "totales_anuales": totals}
+    return {"file": str(target), "bytes": target.stat().st_size, "masking": masked, "masked_values": changed, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows, "documents_given": documents, "mayores_compras": largest, "cobertura_mensual": months, "totales_anuales": totals}
 
 
 def _cmd(args) -> int:
