@@ -14,8 +14,8 @@ services:
     user: "${RUPE_UID:-1000}:${RUPE_GID:-1000}"
     command: ["rupe", "replay"]
     volumes:
-      - ${RUPE_DATA_HOST:-${HOME}/rupe-data}:/data
-      - ${RUPE_RAW_HOST:-${HOME}/.openclaw/workspace/rupe/raw_storage}:/raw:ro
+      - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}:/data
+      - ${RUPE_RAW_HOST:-/home/nrodriguezm/.openclaw/workspace/rupe/raw_storage}:/raw:ro
     network_mode: "none"       # nothing here may fetch anything
     cpus: 6
     init: true
@@ -31,8 +31,8 @@ services:
     environment:
       RUPE_REQUEST_DELAY: "${RUPE_REQUEST_DELAY:-5}"      # seconds; the program refuses less than 3
     volumes:
-      - ${RUPE_DATA_HOST:-${HOME}/rupe-data}:/data
-      - ${RUPE_RAW_HOST:-${HOME}/.openclaw/workspace/rupe/raw_storage}:/raw:ro
+      - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}:/data
+      - ${RUPE_RAW_HOST:-/home/nrodriguezm/.openclaw/workspace/rupe/raw_storage}:/raw:ro
     cpus: 2
     init: true
     restart: "no"              # after a block it must stay stopped
@@ -52,7 +52,7 @@ services:
       RUPE_MCP_MAX_RESULT_CHARS: "${RUPE_MCP_MAX_RESULT_CHARS:-60000}"
     volumes:
       # Only the copy made by `rupe publish`: the full database, with the personal documents, is not in this container.
-      - ${RUPE_DATA_HOST:-${HOME}/rupe-data}/public:/data/public:ro
+      - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}/public:/data/public:ro
     ports:
       - "127.0.0.1:${RUPE_MCP_PORT:-8792}:8765"
     cpus: 2
