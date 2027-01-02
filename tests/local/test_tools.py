@@ -1,4 +1,5 @@
 import json
+import re
 
 import anyio
 import pytest
@@ -415,3 +416,149 @@ def test_an_award_without_a_printed_total_is_not_one_without_an_amount(database)
     database.commit()
     assert "nearly always HAS an amount" in sql("select id, estado, monto_total_con_impuestos as monto from compras where clase = 'resultado' and estado like 'adjudicada%'")["note"]
     assert "HAS an amount" not in sql("select id, estado, monto_total as monto from compras where clase = 'llamado'").get("note", "")
+
+
+_ONE = "from v_adjudicaciones where publicacion_id = '900001' group by publicacion_id"
+PERSON, COMPANY, RUT = "PEREZ INEXISTENTE JUANA", "FERRETERIA INVENTADA S A", "219999990016"
+
+
+@pytest.mark.parametrize("statement", [
+    f"select publicacion_id, max(proveedor), max(rut) {_ONE}",
+    f"select publicacion_id as p, max(proveedor) as quien, max(rut) as documento {_ONE}",
+    f"select max(rut) as a, sum(monto_sin_impuestos) as b, max(proveedor) as c {_ONE}",
+    f"select max(upper(trim(coalesce(proveedor, '')))) as c, max(case when posible_persona_fisica = 0 then rut end) as r {_ONE}",
+    f"select substr(max(proveedor), 1, 12) as c, max(rut) as r {_ONE}",
+    f"select substr(max(proveedor), 1, 4) as c, max(rut) as r {_ONE}",
+    f'select max("proveedor") as c, max([rut]) as r {_ONE}',
+    f"select max(proveedor) as c, cast(max(rut) as integer) as r {_ONE}",
+    f"select max(proveedor) || ' - ' || max(rut) as c {_ONE}",
+    f"with t as (select publicacion_id as i, proveedor as n, rut as d from v_adjudicaciones where publicacion_id = '900001') select i, max(n), max(d) from t group by i",
+    f"with t(i, n, d) as (select publicacion_id, proveedor, rut from v_adjudicaciones where publicacion_id = '900001') select max(n), max(d) from t group by i",
+    "with t(i, n, d) as (select publicacion_id, proveedor, rut from v_adjudicaciones where publicacion_id = '900001') select i, max(n) || ' - ' || max(d) from t group by i",
+    "with t as (select publicacion_id i, proveedor n, rut d from v_adjudicaciones where publicacion_id = '900001') select i, substr(max(n), 1, 15), max(d) from t group by i",
+    "with t as (select publicacion_id i, coalesce(proveedor, '') n1, rut d from v_adjudicaciones where publicacion_id = '900001'), u as (select i, n1 as n2, d from t) select i, substr(max(n2), 1, 9) as organismo, max(d) from u group by i",
+    f"select publicacion_id, max(proveedor) as p, cast(max(rut) as real) as r {_ONE}",
+    f"select publicacion_id, max(proveedor) as p, substr(max(rut), 1, 11) || '-' || substr(max(rut), 12) as r {_ONE}",
+    f"select publicacion_id, max(proveedor) as p, max(rut) as r, 'FERRETERIA' as item {_ONE}",
+    f"select publicacion_id, min(proveedor) as p1, max(proveedor) as p2, max(rut) as r {_ONE}",
+    f"select publicacion_id, max(proveedor), 'RUT ' || group_concat(distinct rut) {_ONE}",
+    f"select publicacion_id, max((((((proveedor)))))) as p, max((((((rut)))))) as r {_ONE}",
+    "select anio, max(proveedor) as c, max(rut) as r from v_adjudicaciones where publicacion_id = '900001' group by anio",
+    "select max(proveedor) over () as c, max(rut) over () as r from v_adjudicaciones where publicacion_id = '900001'",
+    "select (select proveedor from v_adjudicaciones where publicacion_id = '900001' and posible_persona_fisica = 1) as c, (select max(rut) from v_adjudicaciones where publicacion_id = '900001') as r"])
+def test_the_name_of_one_supplier_never_stands_beside_the_rut_of_another(database, statement):
+    """max(proveedor), max(rut) put the name of a natural person beside the RUT of a company."""
+    result = sql(statement)
+    assert "error" not in result and result["rows"] and RUT not in json.dumps(result["rows"]) and not re.search(r"21999999001[.-]?6", json.dumps(result["rows"]))
+    assert result["ruts_omitidos"] >= 1 and "another supplier" in result["note"]
+
+
+def test_the_suppliers_of_a_row_without_its_rut_are_given_apart(database):
+    result = sql(f"select publicacion_id, max(proveedor) as quien, max(rut) as documento {_ONE}")
+    assert result["rows"] == [["900001", PERSON, None]]
+    assert {(r["proveedor"], r["rut"]) for r in result["proveedores_por_publicacion"]} == {("(personas físicas)", None), (COMPANY, RUT)}
+
+
+@pytest.mark.parametrize("statement", [
+    "select proveedor, rut, sum(monto_sin_impuestos) from v_adjudicaciones group by proveedor_id",
+    "select rut, max(proveedor) as quien, max(rut) as r2 from v_adjudicaciones where rut is not null group by proveedor_id",
+    "select rut, max(case when posible_persona_fisica = 0 then proveedor end) as quien from v_adjudicaciones where rut is not null group by rut",
+    "select rut, substr(max(proveedor), 1, 10) as quien from v_adjudicaciones where rut is not null group by rut",
+    "select rut, inciso, sum(monto_sin_impuestos) from v_adjudicaciones where proveedor like 'F%' group by rut, inciso",
+    "select rut, max(fecha), max(objeto) from v_adjudicaciones where rut is not null group by rut",
+    "with s as (select proveedor_id, max(proveedor) as p, max(rut) as r, sum(monto_sin_impuestos) as total from v_adjudicaciones where rut is not null group by proveedor_id) select r, total from s",
+    "select rut, max(case when proveedor is not null and rut is not null then monto_sin_impuestos end) as m from v_adjudicaciones where rut is not null group by rut",
+    "select proveedor_id, max(proveedor) || ' (RUPE)' as quien, max(rut) as rut from v_adjudicaciones where rut is not null group by proveedor_id",
+    "select case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut from v_adjudicaciones "
+    "group by case when posible_persona_fisica = 1 then 0 else proveedor_id end"])
+def test_a_rut_beside_its_own_name_or_none_stays(database, statement):
+    result = sql(statement)
+    assert RUT in json.dumps(result["rows"]) and "ruts_omitidos" not in result
+
+
+def test_a_buyer_that_is_also_a_supplier_does_not_take_the_rut_out(database):
+    database.execute("insert into proveedores (tipo_doc, doc, nombre, nombre_norm) values ('TESORERIA', 'x', 'Intendencia de Prueba', 'INTENDENCIA DE PRUEBA')")
+    database.commit()
+    assert "ruts_omitidos" not in sql("select inciso as organismo, inciso as x, rut from v_adjudicaciones where rut is not null group by rut")
+
+
+def test_an_amount_is_not_taken_for_a_rut(database):
+    assert sql(f"select max(proveedor) as p, max(rut) as r, 30266000000 as total {_ONE}")["rows"] == [[PERSON, None, 30266000000]]
+
+
+def test_the_total_of_the_years_is_checked_too(database):
+    database.execute("update compras set anio = 2025 where id = 'i900003'")
+    database.commit()
+    result = sql("select anio, max(proveedor) as c, max(rut) as r, count(distinct publicacion_id) as n from v_adjudicaciones where posible_persona_fisica = 1 or rut is not null group by anio")
+    assert all(row["c"] == COMPANY or row["r"] is None for row in result["totales_de_la_consulta"])
+
+
+def _two_items(database):
+    """A purchase without objeto whose first item by the alphabet is 3 % of its amount, and without a buyer."""
+    _many(database, 1)
+    database.execute("update adjudicaciones set descripcion = 'ZAPALLO', precio_unitario = 97 where publicacion_id = '800000'")
+    database.execute("insert into adjudicaciones (publicacion_id, orden, cantidad, precio_unitario, moneda, proveedor_id, descripcion) select publicacion_id, 2, 1, 3, moneda, proveedor_id, 'ALFAJOR' from adjudicaciones where publicacion_id = '800000'")
+    database.execute("update compras set inciso = null, inciso_norm = null, unidad_norm = null, articulos = 'ALFAJOR, ZAPALLO' where id = '800000'")
+    database.commit()
+
+
+def test_a_purchase_is_named_by_its_main_item(database):
+    _two_items(database)
+    rows = [next(r for r in call_tool("rupe_supplier_awards", {"rut": RUT})[name] if r["publicacion_id"] == "800000") for name in ("awards", "largest")]
+    rows.append(next(r for r in call_tool("rupe_search_publications", {})["publications"] if r["publicacion_id"] == "800000"))
+    pub = call_tool("rupe_get_publication", {"publicacion_id": "800000"})
+    assert all((r["rubro_principal"], r["rubro_principal_pct"]) == ("ZAPALLO", 97.0) for r in [*rows, pub["totals"][0]])
+    assert all(r["inciso"] is None and r["comprador_nota"] == "comprador no indicado" for r in [*rows, pub])
+    assert "comprador_nota" not in call_tool("rupe_get_publication", {"publicacion_id": "900001"})
+    result = sql("select publicacion_id, inciso, coalesce(objeto, group_concat(distinct descripcion)) as que, sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id, moneda")
+    assert [(r["publicacion_id"], r["rubro_principal"], r["rubro_principal_pct"]) for r in result["rubro_principal_por_publicacion"]] == [("800000", "ZAPALLO", 97.0)]
+    assert result["sin_comprador"] == ["800000"] and "comprador no indicado" in result["note"]
+    plain = sql("select publicacion_id, descripcion, sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id, descripcion")
+    assert "rubro_principal_por_publicacion" not in plain and "sin_comprador" not in plain
+
+
+def test_a_search_counts_each_buyer_over_every_match(database):
+    """One agency's purchases were counted on a list of 30 of 38: 1, and they were 3."""
+    _many(database, 20)
+    database.execute("update compras set inciso = 'Ministerio Inventado', inciso_norm = 'MINISTERIO INVENTADO', unidad_ejecutora = 'Jefatura', unidad_norm = 'JEFATURA' where id in ('800001', '800002', '800003')")
+    database.commit()
+    result = call_tool("rupe_search_publications", {"limit": 1})
+    count = {b["inciso"]: b["n"] for b in result["total_por_comprador"]}
+    assert count["Ministerio Inventado"] == 3 and sum(count.values()) == result["total"] > result["returned"] and result["compradores_total"] == len(count)
+    assert next(b for b in result["total_por_comprador"] if b["inciso"] == "Ministerio Inventado")["unidades"] == [{"unidad_ejecutora": "Jefatura", "n": 3}]
+
+
+@pytest.mark.parametrize("statement", [
+    "select publicacion_id, sum(monto_sin_impuestos) as t from v_adjudicaciones where anio = 2025 and moneda = 'UYU' and es_venta = 0 group by publicacion_id order by t desc limit 4",
+    "select sum(a.monto_sin_impuestos) from v_adjudicaciones a where a.moneda='UYU' and a.anio = 2025",
+    "select sum(monto_sin_impuestos) from v_adjudicaciones where anio = 2025 and moneda = 'UYU' and inciso_norm = 'INTENDENCIA DE PRUEBA'",
+    "select sum(monto_sin_impuestos) from v_adjudicaciones where anio = 2025 and inciso_norm = 'INTENDENCIA DE PRUEBA' and moneda = 'UYU';",
+    "with h as (select id from compras where anio = 2025) select publicacion_id, sum(monto_sin_impuestos) as t from v_adjudicaciones where publicacion_id in (select id from h) and moneda = 'UYU' group by 1"])
+def test_a_query_of_one_currency_tells_of_the_others(database, statement):
+    """'The largest of the year' left out a purchase of 11.9 million dollars."""
+    _many(database, 4)
+    result = sql(statement)
+    assert result["otras_monedas"] == [{"moneda": "USD", "publicaciones": 1, "total_sin_impuestos": 899999.0, "mayor": {"publicacion_id": "800001", "total_sin_impuestos": 899999.0, "source_url": "x"}}]
+    assert "the largest" in result["note"]
+
+
+@pytest.mark.parametrize("statement, noted", [
+    ("with t as (select publicacion_id, sum(monto_sin_impuestos) as t from v_adjudicaciones where moneda = 'UYU' group by 1) select * from t", True),
+    ("with h as (select publicacion_id from v_adjudicaciones where moneda = 'UYU') select sum(monto_sin_impuestos) from v_adjudicaciones where publicacion_id in (select publicacion_id from h) and moneda = 'UYU'", True),
+    ("select sum(monto_sin_impuestos) from v_adjudicaciones where anio = 2025 and not moneda = 'UYU'", False),
+    ("select moneda, sum(monto_sin_impuestos) from v_adjudicaciones group by moneda", False),
+    ("select sum(monto_sin_impuestos) from v_adjudicaciones where moneda in ('UYU', 'USD')", False),
+    ("select sum(case when moneda = 'UYU' then monto_sin_impuestos end) from v_adjudicaciones", False),
+    ("select sum(monto_sin_impuestos) from v_adjudicaciones where moneda = 'UYU' or moneda = 'USD'", False)])
+def test_a_query_of_one_currency_that_cannot_be_asked_again_says_it(database, statement, noted):
+    _many(database, 4)
+    result = sql(statement)
+    assert ("keeps one currency" in result.get("note", "")) == noted and "otras_monedas" not in result
+
+
+def test_the_largest_can_be_cited_without_another_call(database):
+    _many(database, 7)
+    for tool, arguments in (("rupe_supplier_awards", {"rut": RUT, "limit": 1}), ("rupe_buyer_awards", {"buyer": "intendencia de prueba", "limit": 1})):
+        result = call_tool(tool, arguments)
+        assert result["largest"] and all(row["publicacion_id"] and row["source_url"] for row in result["largest"])
+        assert result["awards_returned"] == len(result.get("largest_awards", result["awards"] if "awards" in result else [])) <= result["awards_total"] and result["totals_all_years"]

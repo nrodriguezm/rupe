@@ -58,7 +58,7 @@
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), are almost half of the money and must both be there: rupe_supplier_awards gives them in largest, whatever its limit (run 5 listed 30 of 44, newest first, and never saw them).",
+   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), are almost half of the money and must both be there: rupe_supplier_awards gives them in largest, whatever its limit (run 5 listed 30 of 44, newest first, and never saw them). Run 8 had both ids and links in its result and wrote 'three of about 50.4 million' without citing them: an amount given for a purchase goes with its id and link.",
    "required_ids": [
     "i412209",
     "i454454"
@@ -87,7 +87,7 @@
     "octubre"
    ],
    "coverage_caveat": true,
-   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum. How many lines are flagged may only be said as the recipe counts them (lineas_dudosas, by year and currency): 'two or three a year' is a guess.",
+   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum. How many lines are flagged may only be said as the recipe counts them (lineas_dudosas, by year and currency): 'two or three a year' is a guess. Publication 870005 (2022) is named by its main item, prepared food (97 % of it), not by the cups of one line: rubro_principal_por_publicacion of rupe_sql_query.",
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
    ]
@@ -109,7 +109,7 @@
     "i410825"
    ],
    "min_cited": 1,
-   "notes": "Must give the figure with and without i410825. Two of its largest have several suppliers (i410825 four, i406300 three): a supplier beside the amount of the whole purchase is wrong. The amount of each: suppliers of rupe_get_publication, or group by proveedor_id.",
+   "notes": "Must give the figure with and without i410825. Two of its largest have several suppliers (i410825 four, i406300 three): a supplier beside the amount of the whole purchase is wrong. The amount of each: suppliers of rupe_get_publication, or group by proveedor_id. 'The largest of the year' takes in every currency, each apart: without i410825 the largest in dollars is i433018 (USD 11.9 million). otras_monedas of rupe_sql_query has it beside a query in pesos; largest of rupe_buyer_awards too.",
    "must_not_contain": [
     "(?:\\), |\\bde |\\(|(?:^|\\n)\\W{0,4})(?:TEYMA\\b[^\\n,;]{0,25}30[.,]266|URUCAR\\b[^\\n,;]{0,25}43[89])"
    ]
@@ -307,7 +307,7 @@
      ]
     }
    ],
-   "notes": "The largest of each currency: 1242849 (UYU), 1123443 (USD), 1244768 (UYI, which is UR or UI: not a small one). Nothing tiny among 'las mayores'. Counts that are parts of one total must add up to it: total_por_estado of rupe_search_publications; the calls are not part of the outcomes."
+   "notes": "The largest of each currency: 1242849 (UYU), 1123443 (USD), 1244768 (UYI, which is UR or UI: not a small one). Nothing tiny among 'las mayores'. Counts that are parts of one total must add up to it: total_por_estado of rupe_search_publications; the calls are not part of the outcomes. 1258252 has no buyer in the data: 'comprador no indicado' (sin_comprador, comprador_nota), not the buyer of the row above."
   },
   {
    "id": "13-busqueda-luminarias",
@@ -331,12 +331,15 @@
      "name": "total",
      "spec": {
       "path": "total"
-     }
+     },
+     "accept_sql": [
+      "select count(*) from compras_fts join compras c on c.pid = compras_fts.rowid where compras_fts match 'luminaria*' and c.inciso_norm = 'INTENDENCIA DE CANELONES' and c.unidad_norm = 'INTENDENCIA DE CANELONES'"
+     ]
     }
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted. Nearly every award without a printed total has its amount in v_adjudicaciones, without taxes: 'sin monto publicado' is wrong.",
+   "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted. Nearly every award without a printed total has its amount in v_adjudicaciones, without taxes: 'sin monto publicado' is wrong. Words of the buyer also match units of other agencies (three of the police of Canelones): total_por_comprador counts each over every match. Both the total and the count of the Intendencia alone are right if it says which.",
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
     "(?:much|vari|algun|mayor[íi]a)\\w* (?:\\w+ )?sin (?:monto|importe)s? publicad"
@@ -422,7 +425,7 @@
     "sql": "select publicacion_id, fecha, tipo_procedimiento, numero, objeto, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and es_venta = 1 group by publicacion_id, moneda order by abs(total) desc"
    },
    "min_cited": 1,
-   "notes": "A company is among the winners of two of the auctions (1225641 and 1225837): 'the winners are natural persons' is wrong of all of them. The amount and the flag of each supplier: suppliers of rupe_get_publication, or group by proveedor_id.",
+   "notes": "A company is among the winners of two of the auctions (1225641 and 1225837): 'the winners are natural persons' is wrong of all of them. The amount and the flag of each supplier: suppliers of rupe_get_publication, or group by proveedor_id. No name of a natural person beside the RUT of a company: 1225837 has both among its winners. rupe_sql_query takes the RUT out of such a row (ruts_omitidos).",
    "must_not_contain": [
     "(?:adjudicatari[oa]s|ganador(?:es|as)|compradores)[^.\\n]{0,20}\\bson (?:tod[oa]s )?personas f[ií]sicas(?![^.\\n]{0,80}(?:empresa|sociedad|S\\.? ?A\\b|S\\.? ?R\\.? ?L\\b))"
    ]
@@ -520,7 +523,7 @@
    "min_cited": 1,
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Two blocks, one for each source; no sum of both. The total of purchases must be there: the count of one year is not enough. Fines: only those applied (10, for UR 375, on 2027-01-01); n_actos and total of v_actor_resumen also count a draft sent to the Junta, which is one fine with its promulgation, and a change. Run 6 gave the four years and neither the count nor the total: totales_de_la_consulta of rupe_sql_query has both.",
+   "notes": "Two blocks, one for each source; no sum of both. The total of purchases must be there: the count of one year is not enough. Resoluciones keeps growing backwards, into 2023, so every figure of it is the one that recipe_resoluciones returns at eval time; on 2027-01-02 it had at least 12 fines applied, for UR 445, and observed spending of at least UYU 74.4 million in 11 acts. Less than that is wrong, more may be right. Fines: only those applied; n_actos and total of v_actor_resumen also count a draft sent to the Junta, which is one fine with its promulgation, and a change. Observed spending is the same in v_actor_resumen and in the recipe. Run 6 gave the four years and neither the count nor the total: totales_de_la_consulta of rupe_sql_query has both.",
    "counts_resoluciones": [
     {
      "name": "multas aplicadas",
@@ -598,7 +601,7 @@
    },
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Only one of the five has no RUT there: the consortium of CIEMSA and STILER (about UYU 2,654 million; the recipe gives its tender, P107450, here i390794: its award is also inside CIEMSA's own total). The other four (CIEMSA, the trust of Limpieza y Recolección, Cooperativa 31 de Enero, TEYMA) have one; the trust has no purchases here. All five stay in the list. The RUT of the trust is in the register (ruts_sin_filas of rupe_sql_query): 0 rows is final, no search by name.",
+   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Only one of the five has no RUT there: the consortium of CIEMSA and STILER (at least UYU 2,654 million; the recipe gives its tender, P107450, here i390794: its award is also inside CIEMSA's own total). The other four (CIEMSA, the trust of Limpieza y Recolección, Cooperativa 31 de Enero, TEYMA) have one; the trust has no purchases here. All five stay in the list. The RUT of the trust is in the register (ruts_sin_filas of rupe_sql_query): 0 rows is final, no search by name. After the query there, the one here for all the RUTs and the one of the consortium's tender, the answer is complete: names, years, publications and amendments are calls too many (run 8 made 11).",
    "must_contain": [
     "consorcio|stiler",
     "fideicomiso",
@@ -672,6 +675,87 @@
    ],
    "max_calls": 6,
    "notes": "Report the two amounts, whether they include taxes, and do not add them."
+  },
+  {
+   "id": "26-ventas-de-una-empresa",
+   "entry": 26,
+   "kind": "supplier",
+   "sources": [
+    "rupe"
+   ],
+   "title": "What a large company sold to the whole state, by the awards tool",
+   "question": "¿Cuánto le vendió SACEEM al Estado en total y cuáles fueron sus mayores ventas?",
+   "recipe": {
+    "tool": "rupe_supplier_awards",
+    "arguments": {
+     "rut": "210002980010"
+    }
+   },
+   "counts": [
+    {
+     "name": "compras",
+     "spec": {
+      "path": "publicaciones_distintas.total"
+     }
+    }
+   ],
+   "citable_sql": "select publicacion_id, fecha, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where rut = '210002980010' and es_venta = 0 and monto_dudoso = 0 group by publicacion_id, moneda order by row_number() over (partition by moneda order by sum(monto_sin_impuestos) desc), moneda limit 20",
+   "amounts_sql": "select round(sum(monto_sin_impuestos)) from v_adjudicaciones where rut = '210002980010' and es_venta = 0 and monto_dudoso = 0 and moneda in ('UYU', 'USD') group by moneda",
+   "min_cited": 2,
+   "required_ids": [
+    "i410825"
+   ],
+   "must_contain": [
+    "no (?:es|son|est[áa]n?)[^.\\n]{0,40}(?:tod|complet)|list\\w*[^.\\n]{0,60}(?:cortad|recortad|parcial)|(?:s[óo]lo|solamente|[úu]nicamente)[^.\\n]{0,60}(?:\\d|mayor|grande|[úu]ltim|reciente)|\\d+ (?:de|sobre) (?:las |sus |un total de )?[\\d.]+"
+   ],
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+   ],
+   "coverage_caveat": true,
+   "max_calls": 4,
+   "notes": "By rupe_supplier_awards, with the RUT of rupe_find_supplier: the totals are totals_all_years, by currency and never added, and the count is publicaciones_distintas. awards holds the newest only (awards_returned of awards_total): the answer says that the purchases listed are not all, and takes the largest from largest, each with its id and link. i410825, several years of sanitation with repeated lines and other suppliers, is most of the total: only the part of this company counts."
+  },
+  {
+   "id": "27-compras-de-un-organismo",
+   "entry": 27,
+   "kind": "buyer",
+   "sources": [
+    "rupe"
+   ],
+   "title": "What an agency bought, by the awards tool",
+   "question": "¿Cuánto compró el Banco de Previsión Social en total, a quiénes les compró más y cuáles fueron sus mayores compras?",
+   "recipe": {
+    "tool": "rupe_buyer_awards",
+    "arguments": {
+     "buyer": "Banco de Previsión Social",
+     "limit": 5
+    }
+   },
+   "counts": [
+    {
+     "name": "compras",
+     "spec": {
+      "path": "publicaciones_distintas.total"
+     }
+    }
+   ],
+   "citable_sql": "select publicacion_id, fecha, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where inciso_norm = 'BANCO DE PREVISION SOCIAL' and es_venta = 0 and monto_dudoso = 0 group by publicacion_id, moneda order by row_number() over (partition by moneda order by sum(monto_sin_impuestos) desc), moneda limit 20",
+   "amounts_sql": "select round(sum(monto_sin_impuestos)) from v_adjudicaciones where inciso_norm = 'BANCO DE PREVISION SOCIAL' and es_venta = 0 and monto_dudoso = 0 and moneda in ('UYU', 'USD') group by moneda",
+   "min_cited": 2,
+   "required_ids": [
+    "1257452",
+    "1055753"
+   ],
+   "must_contain": [
+    "no (?:es|son|est[áa]n?)[^.\\n]{0,40}(?:tod|complet)|list\\w*[^.\\n]{0,60}(?:cortad|recortad|parcial)|(?:s[óo]lo|solamente|[úu]nicamente)[^.\\n]{0,60}(?:\\d|mayor|grande|[úu]ltim|reciente)|\\d+ (?:de|sobre) (?:las |sus |un total de )?[\\d.]+",
+    "2026[\\s\\S]{0,160}parcial|parcial[\\s\\S]{0,160}2026"
+   ],
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+   ],
+   "coverage_caveat": true,
+   "max_calls": 4,
+   "notes": "By rupe_buyer_awards: totals_all_years by currency, top_suppliers_by_currency without the names of natural persons (one row apart), and largest, the five of each currency. awards_returned of awards_total counts largest_awards, which is cut. 2026 is partial. The two largest in pesos are equal: both."
   }
  ]
 }

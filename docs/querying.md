@@ -17,8 +17,8 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 | `rupe_sql_query` | `sql`, `params`, `max_rows` | `columns`, `rows`, `truncated`; one statement, 10 s, 200 rows (at most 2000) |
 | `rupe_find_supplier` | `text`, `limit` | suppliers by RUT or by words of any name seen |
 | `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, `publicaciones_distintas` (each purchase once), buyers, latest awards (`awards_returned` of `awards_total`) and the five `largest` of each currency whatever the limit; a row of `totals` with `lineas_dudosas` also has `publicaciones_sin_dudosas` and `total_sin_impuestos_sin_dudosas`; `sin_adjudicaciones` for a supplier of the register that won nothing |
-| `rupe_buyer_awards` | `buyer`, dates, `limit` | totals, `publicaciones_distintas`, top suppliers per currency (individuals grouped; `suppliers_total_by_currency`), largest awards (`largest_awards_total`; by currency in `largest`) |
-| `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total and ranked list |
+| `rupe_buyer_awards` | `buyer`, dates, `limit` | totals, `publicaciones_distintas`, top suppliers per currency (individuals grouped; `suppliers_total_by_currency`), largest awards (`largest_awards_total`; by currency in `largest`); `awards_returned` of `awards_total`, as in the tool above, count the list `largest_awards` |
+| `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total, its parts over every match (`total_por_estado`; `total_por_comprador`, the first 12 of `compradores_total` agencies with their units) and a ranked list |
 | `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication; `suppliers` has the amount and the flag of each one; `related_totals` (with taxes) and `extensions_totals` (without) count and add its extensions; `oferentes_conocidos: false` with `oferentes_nota` when the source lists the winners and almost no other bidder (ids with `i`, and the yearly files) |
 
 `buyer` takes words of the agency or unit name, or an acronym (`rupe/tools/buyers.py`: UTE, OSE, ASSE, IMM, `IM Canelones` ...); `buyer_read_as` says which buyer an acronym meant.
@@ -28,6 +28,10 @@ Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exce
 
 A list that does not hold every row says it in `note` ("awards is CUT: 30 of 44"). `rupe_sql_query` adds: `ruts_sin_filas`, the RUTs of the query that are known here and have no row, which is final and not a reason
 to look for the name; `proveedores_por_publicacion`, when a query by purchase shows one supplier and some purchase has several; and a note when `monto_dudoso = 0` keeps it from seeing the flagged lines.
+Also: `ruts_omitidos`, how many RUTs were taken out of rows where they stood beside the name of another supplier (`max(proveedor), max(rut)` takes each from its own row: a natural person's name came out beside a company's RUT);
+`otras_monedas`, when a query keeps one currency: the purchases in the others with the same filters, and the largest of each; `sin_comprador`, the purchases of the result whose `inciso` is null; and
+`rubro_principal_por_publicacion`, when the query shows one description, or the list, for a purchase of several items and no `objeto`.
+`rubro_principal`, with its share `rubro_principal_pct`, is the item with most of the money of a purchase, implausible lines apart; the tools give it in every list of purchases. A row whose `inciso` is null has `comprador_nota`.
 When the words of `buyer` are in the names of several agencies, `coverage.ultimo_resultado_por_comprador` has the last outcome of each.
 
 A purchase without a number has `numero: null` and `numero_nota`; `rupe_sql_query` says it in `note` when a column `numero` has a null. `coverage.anios_con_huecos[].frase` is the
