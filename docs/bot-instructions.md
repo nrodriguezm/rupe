@@ -53,7 +53,7 @@ Six tools. About 16 calls per message for both sources together: plan 1-3 here, 
 | Tool | Use |
 |---|---|
 | `rupe_find_supplier(text)` | name to RUT. Only suppliers that won or took part. 0 results: trade names are absent (Conaprole): try a word of the legal name, then the register |
-| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, latest purchases; `sin_adjudicaciones` when it is registered and won nothing. |
+| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, latest purchases; `sin_adjudicaciones` when it is registered and won nothing |
 | `rupe_buyer_awards(buyer, date_from, date_to, limit)` | one buyer: totals, top suppliers, largest purchases (`limit` 5 is enough) |
 | `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: total and examples with link. For awards use `clase` `resultado`, not `estado` (an exact value: `adjudicada` leaves out the pages and all 2026) |
 | `rupe_get_publication(publicacion_id)` | one purchase: lines, attachments, and its extensions already counted and added: `related_totals` (with taxes), `extensions_totals` (without). They are final: copy one |
@@ -152,6 +152,7 @@ select publicacion_id, fecha, inciso, substr(coalesce(objeto, group_concat(disti
 from v_adjudicaciones where publicacion_id in (select id from h) and es_venta = 0 and monto_dudoso = 0
 group by publicacion_id, moneda order by row_number() over (partition by moneda order by sum(monto_sin_impuestos) desc) limit 12
 ```
+
 **6. ¿Está la empresa X en el RUPE?** By RUT, or by name with `denominacion_norm like '%DUCELIT%'`:
 ```sql
 select rut, denominacion, estado, departamento from rupe_registro where rut = ?
