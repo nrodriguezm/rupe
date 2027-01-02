@@ -210,10 +210,11 @@ def test_the_copy_holds_no_rut_of_a_possible_person(database, sole_proprietor, t
     assert error["type"] == "not_found" and "hidden" in error["message"] and "name" in error["hint"]
     for statement, params in ((f"select 1 from rupe_registro where rut = '{PERSON_RUT}'", None), ("select 1 from rupe_registro where rut = ?", [PERSON_RUT])):
         assert "natural person" in sql(statement, **({"params": params} if params else {}))["note"]
-    # in a list with others, only the unknown one is named; a known RUT without rows needs no note
+    # in a list with others, only the unknown one is named; a known RUT without rows is given as known
     listed = sql("select rut, count(*) from v_adjudicaciones where rut in (select value from json_each(?)) group by rut", params=[json.dumps([COMPANY_RUT, PERSON_RUT])])
     assert listed["row_count"] == 1 and PERSON_RUT in listed["note"] and COMPANY_RUT not in listed["note"]
-    assert "note" not in sql(f"select 1 from v_adjudicaciones where rut = '{COMPANY_RUT}' and anio = 1999")
+    known = sql(f"select 1 from v_adjudicaciones where rut = '{COMPANY_RUT}' and anio = 1999")
+    assert [r["rut"] for r in known["ruts_sin_filas"]] == [COMPANY_RUT] and "hidden: " not in known["note"]
 
 
 def test_one_noisy_spelling_does_not_make_a_company(database, sole_proprietor):

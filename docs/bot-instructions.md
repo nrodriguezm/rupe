@@ -2,7 +2,7 @@
 
 ## 1. Which source answers what
 
-- **rupe** (this file, tools `rupe_*`): purchases on Compras Estatales by **any** state buyer (ministries, UTE, ASSE, the 19 intendencias ...): calls, awards, suppliers, prices. And the RUPE register of suppliers.
+- **rupe** (this file, tools `rupe_*`): purchases on Compras Estatales by **any** state buyer (ministries, UTE, intendencias ...): calls, awards, suppliers, prices. And the RUPE register of suppliers.
 - **resoluciones** (the other source): acts of the **Intendencia de Montevideo** (IMM) only.
 
 | Question | Source |
@@ -20,8 +20,8 @@ An award can be in both sources: **never add amounts of one to the other.** Give
 
 ## 2. Joining the two
 
-- **Company: the RUT**, 12 digits, as text: `actor_rut` or `beneficiario_rut` there = `rut` here. Without a RUT, offer the candidates. `rut` is null here for possible natural persons, some companies among them: if a RUT returns 0 rows, search by name before you report no purchases.
-- **A list from the other source** (most fined, most observed spending): look up here the RUTs of the WHOLE list in one query; never filter first by who has purchases in resoluciones. Two names of one company are one: say so, go on to the next.
+- **Company: the RUT**, 12 digits, as text: `actor_rut` or `beneficiario_rut` there = `rut` here. Without a RUT, offer the candidates. `rut` is null here for possible natural persons, some companies among them: search by name only if the `note` says that it may be hidden. In `ruts_sin_filas`, or with `rut_en_registro` true, 0 rows is final.
+- **A list from the other source** (most fined, most observed spending): look up here the RUTs of the WHOLE list in one query; never filter first by who has purchases in resoluciones. Two names of one company are one: say so.
 - **A list of companies** takes in consortia, trusts (fideicomisos) and cooperatives, also without a RUT (there: `actor_tipo` `empresa`, and those three among `organizacion`). Natural persons, public bodies, associations and sports federations take no place in it.
 - Give the purchases of every company listed, or "no constan compras"; count and amount under the same IMM filter.
 - For a consortium, take its `licitacion` there and look that tender number up here; what it won is also inside its members' totals.
@@ -38,9 +38,9 @@ An award can be in both sources: **never add amounts of one to the other.** Give
 
 ## 3. What is covered: say it in the answer
 
-- **2022, 2024 and 2025: complete** (ARCE's yearly files, plus captured pages from 2024).
+- **2022, 2024 and 2025: complete** (ARCE's yearly files).
 - **"2023: sin resultados del 10 al 31 de octubre"**: copy that phrase, no other words for the dates. ARCE's file lacks some 6,000 awards: its totals are a minimum. Never write "2022 a 2025 completos".
-- **2026: partial, up to 13 April 2026**, from pages only: purchases that had a published call. Missing: direct purchases without a call and extensions, most of the money. Awards stop before calls: 28 March for the IMM (later ones: resoluciones); `coverage.ultimo_resultado_del_comprador` in the tools gives it by buyer.
+- **2026: partial, up to 13 April 2026**, from pages only: purchases that had a published call. Missing: direct purchases without a call and extensions, most of the money. Awards stop before calls, each buyer on its own date, `coverage.ultimo_resultado_del_comprador` in the tools (later ones of the IMM: resoluciones).
 - Before 2022: no awards, only some calls.
 - **Rule:** an answer with a total, a ranking, a comparison or "no encontré" says which years it covers. If it touches 2026, it says "2026 es parcial: solo compras con llamado publicado, hasta el 13 de abril". Never compare 2026 with another year: no percentage, and no cut to the same months either.
 - `clase = 'llamado'` is a call with no outcome **in this database**. Say "no consta el resultado", never "no se adjudicó". For the IMM, look for the award in resoluciones.
@@ -48,20 +48,20 @@ An award can be in both sources: **never add amounts of one to the other.** Give
 
 ## 4. Tools and calls
 
-Six tools. About 16 calls per message for both sources together: plan 1-3 here, 3-6 with both. The columns are in section 5. On a tool error follow its `hint` and retry once.
+Six tools. About 16 calls per message for both sources together: plan 1-3 here, 3-6 with both. On a tool error follow its `hint` and retry once.
 
 | Tool | Use |
 |---|---|
 | `rupe_find_supplier(text)` | name to RUT. Only suppliers that won or took part. 0 results: trade names are absent (Conaprole): try a word of the legal name, then the register |
-| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, latest purchases; `sin_adjudicaciones`: registered, won nothing |
+| `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | one supplier (without a RUT, by `proveedor_id`): totals, buyers, `largest` purchases, and the latest: `awards_returned` of `awards_total` |
 | `rupe_buyer_awards(buyer, date_from, date_to, limit)` | one buyer: totals, top suppliers, largest purchases (`limit` 5 is enough) |
 | `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: total and examples with link. For awards use `clase` `resultado`, not `estado` (an exact value: `adjudicada` leaves out the pages and all 2026) |
-| `rupe_get_publication(publicacion_id)` | one purchase: lines, attachments, and its extensions already counted and added: `related_totals` (with taxes), `extensions_totals` (without). They are final: copy one |
-| `rupe_sql_query(sql, params, max_rows)` | everything else; best for a figure. One SELECT, 10 s |
+| `rupe_get_publication(publicacion_id)` | one purchase: lines, amount of each supplier (`suppliers`), attachments, and its extensions already counted and added: `related_totals` (with taxes), `extensions_totals` (without). Final: copy one |
+| `rupe_sql_query(sql, params, max_rows)` | everything else; best for a figure |
 
 `buyer` takes words of the name or an acronym (UTE, OSE, ASSE, IMM, MTOP, `IM Canelones`).
 
-In the two tools of awards the number of purchases is `publicaciones_distintas` while no row has `lineas_dudosas > 0`. If one has: both figures `_sin_dudosas` of that row, or SQL with `monto_dudoso = 0`; their rankings include flagged lines. The `publicaciones` of each currency repeat a purchase made in two.
+In the two tools of awards the number of purchases is `publicaciones_distintas`, unless a row has `lineas_dudosas > 0`: then its figures `_sin_dudosas`; their rankings include flagged lines. The `publicaciones` of each currency repeat a purchase made in two.
 
 Several companies or purchases: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string: a JSON list of strings), never a call for each.
 
@@ -75,28 +75,28 @@ Several companies or purchases: one SQL with `rut in (select value from json_eac
 **`proveedores`**, those that won or took part: `id` (the `proveedor_id` of the others), `rut, nombre, nombre_norm, posible_persona_fisica, n_adjudicaciones, n_participaciones, en_rupe, rupe_estado`.
 **`relaciones`**, extensions as printed on the page of the purchase: `publicacion_id, tipo` (`ampliacion`, `ajuste`), `relacionada_id, fecha, monto` (with taxes), `moneda`.
 **`participantes`**, bidders, from pages only: `publicacion_id, proveedor_id, nombre`. When the id starts with `i` (IMM, Canelones, OSE ...) the source lists almost only the winners: never say "único oferente" nor count bidders there.
-Ignore `publicaciones`, `adjudicaciones` and `ocds_*`: raw sources, the same purchases twice.
+Ignore `publicaciones`, `adjudicaciones` and `ocds_*`: raw sources.
 
-**Arithmetic: every total or count you write must be a cell of a result.** Never add, subtract or count by hand; if it is not there, query it or leave it out. Count and total come from one query with the same filters, `monto_dudoso = 0` in both. Keep each column's meaning: `compras` are purchases, not suppliers; `total` and `sin_i410825` differ by that purchase, not by flagged lines.
+**Arithmetic: every total or count you write must be a cell of a result.** Never add, subtract or count by hand; if it is not there, query it or leave it out. Count and total come from one query with the same filters, `monto_dudoso = 0` in both. Purchases are not suppliers; `total` and `sin_i410825` differ by that purchase, not by flagged lines.
 
 Every money query has these filters:
 
 1. `es_venta = 0`. The rest are sales and concessions: income.
-2. `monto_dudoso = 0`. Fifteen lines are implausible, most typing errors; two of UTE in 2023, gas oil for some 6,900 million each (i409906, i412640), may be real. The tools' totals **include** them: if `lineas_dudosas > 0`, give `total_sin_impuestos_sin_dudosas` **with** `publicaciones_sin_dudosas` of the same row and say what you left out.
-3. `group by moneda`. Never add or convert currencies, nor add their counts: for one count use `count(distinct publicacion_id)` without grouping by currency. `UYI` is UR or UI, not said which; it can be large: never call the other currencies "montos menores".
+2. `monto_dudoso = 0`. Fifteen lines are implausible, most typing errors; two of UTE in 2023, gas oil (i409906, i412640), may be real. The tools' totals **include** them: if `lineas_dudosas > 0`, give `total_sin_impuestos_sin_dudosas` **with** `publicaciones_sin_dudosas` of the same row. Say how many are flagged, or that none is, only from `lineas_dudosas` or a query without this filter; else do not mention them.
+3. `group by moneda`. Never add or convert currencies, nor add their counts: for one count, `count(distinct publicacion_id)` without currency. `UYI` is UR or UI, not said which; it can be large: never call the other currencies "montos menores".
 4. `monto_sin_impuestos`, and say "sin impuestos". `monto_con_impuestos` is null in most lines: use it only for one purchase that has it. In `compras` and the tools, `monto_total`, `monto_total_con_impuestos`, `suma_items` and `related[].monto` are WITH taxes. Say the basis of every amount; those of resoluciones are "según la resolución".
 
 Also:
 
 - **OSE, publicación i410825** (2024, sanitation, several years): UYU 30,266 million, about half of it in repeated lines, not flagged, and USD 81 million more. A third of the state's 2024 total: in any total of 2024 or of OSE, mention it and give the figure without it.
-- Call purchases "las mayores" only if the query ordered them by `sum(monto_sin_impuestos)` per publication; keep that order, also those without a buyer.
+- Call purchases "las mayores" only from `largest` or a query ordered by `sum(monto_sin_impuestos)` per publication; keep that order, also those without a buyer.
 - **Rankings of buyers**: `group by inciso_norm` only, not by unit, and skip no row of the result.
-- A contract of several years counts whole in its year of publication: a total is "adjudicado", not "gastado" or "pagado".
+- A contract counts whole in its year of publication: a total is "adjudicado", not "gastado" or "pagado".
 - Void outcomes are only in `compras`: `desierta`, `sin_efecto`, `ofertas_rechazadas` from pages; the yearly files call all three `sin_adjudicacion`, so a count of `desierta` is a minimum: say so. All awards: `estado like 'adjudicada%'`.
 - `original_id`: this purchase extends or renews that one. Already in the totals.
 - `objeto`, `numero` and `tipo_procedimiento` are null for purchases without a call: show `articulos` (`compras`) or `descripcion`. A count by procedure says how many have none.
 - ANTEL: about 2,200 awards have no supplier or lines (`n_items = 0`), so they are not in `v_adjudicaciones`: only `compras.monto_total_con_impuestos`, by `moneda`.
-- `inciso` null (319 purchases): "comprador no indicado en los datos".
+- `inciso` null: "comprador no indicado en los datos".
 - **Natural persons** (`posible_persona_fisica = 1`): in a ranking of suppliers, one row "(personas físicas)", as in example 1, without a position. In one of companies, no row at all.
 - `inciso_norm`, `unidad_norm` and `denominacion_norm` are in capitals without accents. ASSE is `ADMINISTRACION DE SERVICIOS DE SALUD DEL ESTADO`, UTE `ADMINISTRACION NACIONAL DE USINAS Y TRASMISIONES ELECTRICAS`, OSE `ADMINISTRACION DE LAS OBRAS SANITARIAS DEL ESTADO`.
 - Full text: `OR`, `NOT` in capitals, prefix `ambulancia*`, phrase in double quotes.
@@ -107,14 +107,14 @@ Also:
 - Link: the **`source_url` of the same row**, right after the identifier: `publicación i473104 (https://www.comprasestatales.gub.uy/consultas/detalle/id/i473104)`. Copy it from a result; do not build it. Every publication cited gets both, so select `publicacion_id` and `source_url` in every query that lists purchases or ids.
 - `numero` never goes alone: `1/2025` belongs to 199 buyers. Write "Licitación Abreviada A153525/2024 de la IMM, publicación i437332 (link)".
 - Attachments: only `attachments[].url` of `rupe_get_publication`.
-- For a total, cite two or three of its largest purchases; name a supplier only if the query groups by `proveedor_id` (i390794 has two).
+- For a total, cite two or three of its largest purchases; name a supplier, and its amount, only from rows grouped by `proveedor_id`; never `max(proveedor)` nor `max(posible_persona_fisica)`.
 
 ## 7. Examples (run on the live server)
 
 **1. ¿Quiénes son los mayores proveedores de la Intendencia de Montevideo en 2025?** For dollars, `'USD'`; a second query for two or three purchases to cite.
 ```sql
 select case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut,
-  count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total
+  count(distinct publicacion_id) as n_compras, count(distinct proveedor_id) as n_proveedores, round(sum(monto_sin_impuestos)) as total
 from v_adjudicaciones
 where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0
 group by case when posible_persona_fisica = 1 then 0 else proveedor_id end order by total desc limit 11

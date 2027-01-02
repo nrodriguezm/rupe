@@ -53,11 +53,13 @@ def test_impossible_dates_and_ids_with_a_query():
 def test_possible_natural_person():
     assert posible_persona_fisica("RUT", "PEREZ INEXISTENTE JUANA") == 1
     assert posible_persona_fisica("CI", "CUALQUIERA SA") == 1
-    for name in ("FERRETERIA INVENTADA S A", "FERRETERIA INVENTADA S.R.L.", "COOPERATIVA DE PRUEBA", "ACME"):
-        assert posible_persona_fisica("RUT", name) == 0
+    for name in ("FERRETERIA INVENTADA S A", "FERRETERIA INVENTADA S.R.L.", "COOPERATIVA DE PRUEBA", "ACME", "ACCION PROMOCIONAL DE PRUEBA", "COOPERTIVA DE PRUEBA", "COOPERATVIA INVENTADA",
+                 "UNION DE PESCA INVENTADA DEL URUGUAY", "GUARDERIA LOS INVENTADOS", "INVENTADA SOC. EN COM. POR ACCIONES", "COMITE DE PRUEBA"):
+        assert posible_persona_fisica("RUT", name) == 0, name
     # a word that is a surname too, or a digit, proves nothing
     for name in ("CAMARA INEXISTENTE JUANA", "PEREZ IGLESIA JUANA", "BANCO PEREZ JUANA", "PEREZ INEXISTENTE JUAN URUGUAY", "CIA PEREZ JUANA", "SA INEXISTENTE JUANA",
-                 "PEREZ INEXISTENTE JUANA 2", "PEREZ INEXISTENTE R0SARI0"):
+                 "PEREZ INEXISTENTE JUANA 2", "COOPER INEXISTENTE JUANA", "PEREZ RADIO JUANA", "JARDIN PEREZ JUANA", "DAMAS PEREZ JUANA", "PEREZ FONDO JUANA",
+                 "PEREZ INEXISTENTE URUGUAYA", "INEXISTENTE ABOGADOS", "PEREZ INEXISTENTE JUANA Y GOMEZ INEXISTENTE PEDRO", "PEREZ INEXISTENTE JUANA SUCESION DE", "PEREZ INEXISTENTE R0SARI0"):
         assert posible_persona_fisica("RUT", name) == 1, name
 
 

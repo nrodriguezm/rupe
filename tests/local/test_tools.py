@@ -105,7 +105,7 @@ def test_state_sales_and_implausible_lines(database):
     suppliers.build(database)
     result = call_tool("rupe_supplier_awards", {"rut": "219999990016"})
     assert result["totals"] == [{"anio": 2026, "moneda": "UYU", "publicaciones": 1, "total_sin_impuestos": 1e10, "total_con_impuestos": 2e10, "lineas_dudosas": 1,
-                                 "publicaciones_sin_dudosas": 0, "total_sin_impuestos_sin_dudosas": None}]
+                                 "publicaciones_sin_dudosas": 0, "total_sin_impuestos_sin_dudosas": None, "monto_lineas_dudosas": 1e10}]
     assert sql("select anio, lineas_dudosas from v_comprador_anual")["rows"] == [[2026, 1]]
 
 
@@ -132,6 +132,118 @@ def test_the_sane_part_of_a_row_keeps_its_purchases(database):
         [row] = [t for t in call_tool(tool, arguments)["totals"] if t["lineas_dudosas"]]
         assert row["publicaciones"] == 2 and 0 < row["publicaciones_sin_dudosas"] <= 2
         assert 0 < row["total_sin_impuestos_sin_dudosas"] < row["total_sin_impuestos"]
+
+
+def _many(database, n):
+    """More purchases of the same supplier, the first one the largest and the oldest."""
+    seller = database.execute("select id from proveedores where rut = '219999990016'").fetchone()[0]
+    for i in range(n):
+        pid = f"80{i:04}"
+        database.execute("insert into compras (id, clase, fuente, fuente_lineas, inciso, inciso_norm, unidad_norm, fecha, anio, estado, n_items, lineas_faltantes, source_url) "
+                         "values (?, 'resultado', 'pagina', 'pagina', 'Intendencia de Prueba', 'INTENDENCIA DE PRUEBA', 'X', ?, 2025, 'adjudicada_totalmente', 1, 0, 'x')", (pid, f"2025-01-{i + 1:02}"))
+        database.execute("insert into publicaciones (id, clase, estado, n_items, paginas_items, source_url, raw_path, capturado, n_capturas, parser_version) "
+                         "values (?, 'resultado', 'x', 1, 1, 'x', 'x', 'x', 1, 'x')", (pid,))
+        database.execute("insert into adjudicaciones (publicacion_id, orden, cantidad, precio_unitario, moneda, proveedor_id) values (?, 1, 1, ?, ?, ?)", (pid, 900000 - i, "USD" if i == 1 else "UYU", seller))
+    database.commit()
+
+
+def test_a_list_that_is_cut_says_so_and_the_largest_are_there(database):
+    """30 of 44 purchases, newest first and without a word: the two largest were never seen."""
+    _many(database, 25)
+    result = call_tool("rupe_supplier_awards", {"rut": "219999990016", "date_from": "2025-01-01", "date_to": "2025-12-31", "limit": 10})
+    assert (result["awards_returned"], result["awards_total"], len(result["awards"])) == (10, 25, 10) and "800000" not in {a["publicacion_id"] for a in result["awards"]}
+    assert "awards is CUT: 10 of 25" in result["note"] and "filas_en_total" not in json.dumps(result)
+    assert [(a["moneda"], a["publicacion_id"]) for a in result["largest"]] == [("USD", "800001"), *(("UYU", f"80000{i}") for i in (0, 2, 3, 4, 5))]
+    whole = call_tool("rupe_supplier_awards", {"rut": "219999990016", "limit": 100})
+    assert whole["awards_returned"] == whole["awards_total"] == len(whole["awards"]) == 27 and "CUT" not in whole["note"]
+    buyer = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "date_to": "2025-12-31", "date_from": "2025-01-01"})
+    assert len(buyer["largest_awards"]) == 10 and buyer["largest_awards_total"] == 25 and "largest_awards is CUT: 10 of 25" in buyer["note"]
+    assert buyer["suppliers_total_by_currency"] == {"USD": 1, "UYU": 1} and buyer["largest"] == result["largest"]
+    search = call_tool("rupe_search_publications", {"buyer": "intendencia de prueba", "limit": 5})
+    assert search["returned"] == 5 and f"publications is CUT: 5 of {search['total']}" in search["note"]
+    assert "CUT" not in call_tool("rupe_search_publications", {"query": "ambulancia*"})["note"]
+
+
+def test_an_implausible_line_is_not_the_largest_purchase(database):
+    _many(database, 3)
+    database.execute("update adjudicaciones set precio_unitario = 5e9 where publicacion_id = '800002'")
+    database.commit()
+    result = call_tool("rupe_supplier_awards", {"rut": "219999990016", "date_from": "2025-01-01", "date_to": "2025-12-31"})
+    assert [a["publicacion_id"] for a in result["largest"] if a["moneda"] == "UYU"] == ["800000", "800002"]
+    assert result["largest"][-1]["monto_lineas_dudosas"] == 5e9
+
+
+def test_suppliers_found_and_not_listed(database):
+    found = call_tool("rupe_find_supplier", {"text": "e", "limit": 1})
+    assert found["count"] == 1 and found["total"] > 1 and f"1 of {found['total']}" in found["note"]
+    assert "note" not in call_tool("rupe_find_supplier", {"text": "ferretería inventada"})
+
+
+def test_each_supplier_of_a_purchase_has_its_amount(database):
+    """The name of one supplier went with the amount of all."""
+    pub = call_tool("rupe_get_publication", {"publicacion_id": "900001"})
+    assert sorted((s["proveedor"], s["posible_persona_fisica"], s["rut"], s["total_sin_impuestos"], s["lineas"], s["lineas_dudosas"]) for s in pub["suppliers"]) == [
+        ("FERRETERIA INVENTADA S A", 0, "219999990016", 1000.0, 1, 0), ("PEREZ INEXISTENTE JUANA", 1, None, 1000.0, 1, 0)]
+    assert pub["suppliers_total"] == 2 and pub["participants_total"] == 3 and pub["totals"][0]["lineas_dudosas"] == 0 and "its own row" in pub["note"] and "CUT" not in pub["note"]
+    database.execute("update adjudicaciones set precio_unitario = 1e9 where publicacion_id = '900001' and orden = (select min(orden) from adjudicaciones where publicacion_id = '900001')")
+    database.commit()
+    [total] = call_tool("rupe_get_publication", {"publicacion_id": "900001"})["totals"]
+    assert (total["lineas_dudosas"], total["total_sin_impuestos_sin_dudosas"], total["monto_lineas_dudosas"]) == (1, 1000.0, 1e10)
+
+
+@pytest.mark.parametrize("statement, several", [
+    ("select publicacion_id, max(proveedor) as quien, sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id", True),
+    ("select publicacion_id, proveedor, sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id, moneda order by 3", True),
+    ("select publicacion_id, proveedor, sum(monto_sin_impuestos) from v_adjudicaciones group by 1", True),
+    ("select publicacion_id, case when max(posible_persona_fisica) = 1 then 'x' else proveedor end as quien from v_adjudicaciones group by publicacion_id, moneda", True),
+    ("select publicacion_id, proveedor, sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id, proveedor_id", False),
+    ("select publicacion_id, count(distinct proveedor), sum(monto_sin_impuestos) from v_adjudicaciones group by publicacion_id", False),
+    ("select publicacion_id, sum(monto_sin_impuestos) from v_adjudicaciones where proveedor like '%A%' group by publicacion_id", False),
+    ("select publicacion_id, proveedor from v_adjudicaciones", False)])
+def test_one_name_for_several_suppliers(database, statement, several):
+    result = sql(statement)
+    assert ("proveedores_por_publicacion" in result) == several and "error" not in result
+    if several:
+        rows = [(r["proveedor"], r["posible_persona_fisica"], r["proveedores"], r["total_sin_impuestos"]) for r in result["proveedores_por_publicacion"] if r["publicacion_id"] == "900001"]
+        assert sorted(rows) == [("(personas físicas)", 1, 1, 1000.0), ("FERRETERIA INVENTADA S A", 0, 1, 1000.0)] and "several suppliers" in result["note"]
+
+
+@pytest.mark.parametrize("statement, silent", [
+    ("select count(*), sum(monto_dudoso) as lineas_dudosas from v_adjudicaciones where es_venta = 0 and monto_dudoso = 0", True),
+    ("select count(*) from v_adjudicaciones a where a.monto_dudoso=0", True),
+    ("select sum(case when monto_dudoso = 0 then monto_sin_impuestos end), sum(monto_dudoso) from v_adjudicaciones where es_venta = 0", False),
+    ("select sum(case when es_venta = 0 and monto_dudoso = 0 then case when anio > 1 then 1 end end) from v_adjudicaciones", False),
+    ("select count(*) from v_adjudicaciones", False)])
+def test_a_query_that_leaves_out_the_flagged_lines_says_that_it_cannot_count_them(database, statement, silent):
+    assert ("do not say that there are none" in sql(statement).get("note", "")) == silent
+
+
+def test_a_known_rut_without_rows_is_final(database):
+    database.execute("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, estado) "
+                     "values ('URUGUAY', 'RUT', '219999990099', '219999990099', 'FIDEICOMISO IMAGINARIO', 'FIDEICOMISO IMAGINARIO', 0, 'ACTIVO')")
+    database.commit()
+    query = "select rut, count(*) as n from v_adjudicaciones where rut in (select value from json_each(?)) group by rut"
+    result = sql(query, params=['["219999990016", "219999990099", "219999990040"]'])
+    assert result["ruts_sin_filas"] == [{"rut": "219999990099", "nombre": "FIDEICOMISO IMAGINARIO", "rut_en_registro": 1, "adjudicaciones_en_total": 0}]
+    assert "final" in result["note"] and "RUT 219999990040: in no table" in result["note"]
+    assert "ruts_sin_filas" not in sql(query, params=['["219999990016"]'])
+    assert "ruts_sin_filas" not in sql(query + " limit 1", params=['["219999990016", "219999990099"]'])      # the limit may have left it out
+    found = call_tool("rupe_find_supplier", {"text": "219999990099"})
+    assert found["rut_en_registro"] is True and found["count"] == 0 and "final" in found["hint"]
+    assert "rut_en_registro" not in call_tool("rupe_find_supplier", {"text": "219999990040"})
+    awards = call_tool("rupe_supplier_awards", {"rut": "219999990099"})
+    assert awards["rut_en_registro"] is True and "final" in awards["sin_adjudicaciones"]
+    assert "final" in call_tool("rupe_supplier_awards", {"rut": "219999990016", "date_from": "2026-12-01"})["sin_adjudicaciones_con_estos_filtros"]
+
+
+def test_a_buyer_that_is_several_agencies_gives_the_last_outcome_of_each(database):
+    database.execute("insert into compras (id, clase, fuente, fuente_lineas, inciso, inciso_norm, unidad_norm, fecha, anio, estado, n_items, lineas_faltantes, source_url) "
+                     "values ('800001', 'resultado', 'pagina', 'pagina', 'Hospital de Prueba', 'HOSPITAL DE PRUEBA', 'X', '2026-04-01', 2026, 'desierta', 0, 0, 'x')")
+    database.commit()
+    several = call_tool("rupe_search_publications", {"buyer": "prueba"})["coverage"]
+    assert several["ultimo_resultado_del_comprador"] == "2026-04-01" and "several agencies" in several["aviso"]
+    assert {r["inciso"]: r["ultimo_resultado"] for r in several["ultimo_resultado_por_comprador"]} == {"Intendencia de Prueba": "2026-03-21", "Hospital de Prueba": "2026-04-01"}
+    assert "ultimo_resultado_por_comprador" not in call_tool("rupe_search_publications", {"buyer": "intendencia de prueba"})["coverage"]
 
 
 def test_buyer_awards_groups_individuals(database):

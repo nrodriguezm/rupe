@@ -143,13 +143,23 @@ _MAS_ORG = frozenset("""
     JEFATURA COMANDO IAMPP ASOC NACIONES COLECTIVO
     JUBILACIONES SEGUROS PREVISION NACION HIPOTECARIO REPUBLICA EMPRESARIAL INMOBILIARIA INGENIERIA PRODUCCIONES ROTARY ACADEMIA CINEMATECA MUTUAL AEREA
 """.split())
-_SEGURAS = (_ORG | _MAS_ORG) - _AMBIGUAS
+# Found flagged in the register of November 2026, each with every name that has it read: none is a surname, a given name or a trade of one person.
+# Left out for that reason: RADIO, JARDIN, DAMAS, FONDO, CASA, SALUD, UNION, URUGUAYA; and ABOGADOS, FERRETERIA or FLORERIA, which one person can be.
+_NO_DE_PERSONA = frozenset("""
+    ACREDITACION AGREMIACION AMIGOS ASILO ATENCION BENEFICENCIA CIRCO COMITE COMUNIDAD COMUNITARIA CONGREGACION CORPORATION CULTURA CULTURALES
+    DEPORTES DESARROLLO DISCAPACITADOS EDUCACION EDUCATIVA EDUCATIVO ESCRITORES EXPORTADORES FUTBOL GUARDERIA INDUSTRIAS INFANCIA INFANTIL INICIATIVA
+    INICIATIVAS INSTITUT INTENDENTES INVESTIGACION ISRAELITA LATINOAMERICANA LATINOAMERICANO MUJERES NINOS ODONTOLOGOS ORGANISMO PRODUCTORES PROMOCION
+    PROMOCIONAL REHABILITACION RUGBY SCOUTS SOCIAL TEATRO TRABAJO UDELAR UNIDOS URUGUAYAS URUGUAYOS
+""".split())
+_SEGURAS = (_ORG | _MAS_ORG | _NO_DE_PERSONA) - _AMBIGUAS
+# 'COOPERTIVA', 'COOPEARTIVA', 'COOPERATVIA': the register misspells it, but a name that only begins like it (COOPER) stays out.
+_FRASES = re.compile(r"\bY CIA\b|^CRUZ ROJA\b|\bCOOP[A-Z]*(?:TIV|TVI)A|\b(?:DEL|PARA) URUGUAY$|\bEN COM POR ACCIONES\b")
 
 
 def es_organizacion(nombre: str) -> bool:
     """True only when the name says so: a legal form or a word of organisations that is not a surname too."""
     key = nombre_clave(re.sub(r"^\W*(?:(?:DE|DA) )?S[AÁ] ", "", nombre or "", flags=re.I))
-    return any(w in _FORMAS or w in _SEGURAS for w in key.split()) or bool(re.search(r"\bY CIA\b|^CRUZ ROJA\b", key))
+    return any(w in _FORMAS or w in _SEGURAS for w in key.split()) or bool(_FRASES.search(key))
 
 
 # The source does not say what these are: consortia and foreign companies have them too. The number stays hidden all the same.
