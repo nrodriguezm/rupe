@@ -90,4 +90,8 @@ In the address of a list the date and the hour are separated by a space (`%20`).
 
 Extension pages are stored but not parsed: their lines must not be added to the awards without knowing what they repeat.
 
-@@TEST@@
+### The supervised test of 2027-01-02
+
+On a copy of the database, before the loop was started. Outcomes of 2 April 2025, fetched again: the list has 107 of the 121 of the yearly file, and the 96 compared (73 of them without a call)
+have the same date, suppliers, number of lines and amount. The 23 that were here already as pages came out identical, field by field. In the pages with a printed total and all their lines, the
+lines add up to it in every one.
