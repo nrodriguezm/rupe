@@ -171,11 +171,24 @@ def test_a_loose_wording_of_the_gap_fails(answer, wrong):
     assert "2023: sin resultados del 10 al 31 de octubre" in TEXT
 
 
-def test_the_second_largest_purchase_is_required_only_among_the_largest():
-    [rule] = case("02")["required_if"]
-    assert rule["ids"] == ["i454454"] and "i454454" not in case("02")["required_ids"]
-    for answer, asked in (("Las mayores compras son", True), ("Las dos mayores:", True), ("las compras más grandes", True), ("las dos compras más grandes", True), ("Las **mayores**", True), ("las **dos** compras más grandes", True), ("artículos más importantes", False), ("Por ejemplo, la publicación i412209", False)):
-        assert bool(re.search(rule["pattern"], answer, re.I)) == asked
+def test_the_two_largest_purchases_are_required_in_case_02():
+    assert case("02")["required_ids"] == ["i412209", "i454454"]
+
+
+@pytest.mark.parametrize("number, answer, wrong", [
+    ("04", "- publicación i410825 (26/07/2024), TEYMA URUGUAY S A: UYU 30.266 millones", True), ("04", "el proyecto de TEYMA URUGUAY S A: UYU 30.266 millones", True),
+    ("04", "i406300, camionetas (URUCAR S A): UYU 439 millones", True), ("04", "- URUCAR S.A.: $ 438.680.637", True),
+    ("04", "i410825 (SACEEM, CIEMSA y TEYMA): UYU 30.266 millones", False), ("04", "i410825: UYU 30.266 millones, de ellos TEYMA 9.791 millones", False), ("04", "- URUCAR S A: UYU 290 millones", False),
+    ("07", "Se excluyeron las líneas marcadas como dudosas (ninguna en este caso).", True), ("07", "No hay líneas dudosas en 2025", True), ("07", "No hubo ninguna línea marcada", True),
+    ("07", "Se excluyeron las ventas y dos líneas de monto dudoso (UTE y ANCAP).", False), ("07", "No se cuentan las líneas dudosas.", False),
+    ("17", "Los adjudicatarios son personas físicas, por eso no se nombran.", True), ("17", "Los ganadores son todos personas físicas", True),
+    ("17", "Los adjudicatarios son personas físicas, salvo una empresa en dos remates", False), ("17", "Casi todos los adjudicatarios son personas físicas y dos sociedades", False)])
+def test_what_run_5_got_wrong_fails(number, answer, wrong):
+    assert any(re.search(pattern, answer, re.I) for pattern in case(number)["must_not_contain"]) == wrong
+
+
+def test_no_date_of_the_last_outcome_is_written():
+    assert "ultimo_resultado_del_comprador" in TEXT and not re.search(r"28 (?:March|de marzo)|28/03|31/03", TEXT)
 
 
 def test_the_count_with_every_line_is_forbidden_in_case_07(database):

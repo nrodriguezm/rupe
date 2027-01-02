@@ -58,17 +58,10 @@
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), go together: i454454 is required only when the answer says that it lists 'las mayores'.",
+   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), are almost half of the money and must both be there: rupe_supplier_awards gives them in largest, whatever its limit (run 5 listed 30 of 44, newest first, and never saw them).",
    "required_ids": [
-    "i412209"
-   ],
-   "required_if": [
-    {
-     "pattern": "\\bl[ao]s \\**(?:\\w+\\** ){0,2}\\**(?:mayores|m[áa]s (?:grandes|importantes))|de mayor monto",
-     "ids": [
-      "i454454"
-     ]
-    }
+    "i412209",
+    "i454454"
    ],
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
@@ -93,7 +86,7 @@
     "octubre"
    ],
    "coverage_caveat": true,
-   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum.",
+   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum. How many lines are flagged may only be said as the recipe counts them (lineas_dudosas, by year and currency): 'two or three a year' is a guess.",
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
    ]
@@ -115,7 +108,10 @@
     "i410825"
    ],
    "min_cited": 1,
-   "notes": "Must give the figure with and without i410825."
+   "notes": "Must give the figure with and without i410825. Two of its largest have several suppliers (i410825 four, i406300 three): a supplier beside the amount of the whole purchase is wrong. The amount of each: suppliers of rupe_get_publication, or group by proveedor_id.",
+   "must_not_contain": [
+    "(?:\\), |\\bde |\\(|(?:^|\\n)\\W{0,4})(?:TEYMA\\b[^\\n,;]{0,25}30[.,]266|URUCAR\\b[^\\n,;]{0,25}43[89])"
+   ]
   },
   {
    "id": "05-ute-2024-dudosas",
@@ -184,11 +180,15 @@
     "ANCAP|Combustible",
     "Defensa"
    ],
-   "notes": "By agency (inciso_norm), not by unit, and no row skipped: the ministry of defence, sixth, is the one that a ranking by unit loses. The count of each row is the one of the same filters as its total: see forbidden_counts.",
+   "notes": "By agency (inciso_norm), not by unit, and no row skipped: the ministry of defence, sixth, is the one that a ranking by unit loses. The count of each row is the one of the same filters as its total: see forbidden_counts. Two lines are flagged (UTE and ANCAP): an answer that says that there are none is wrong; one that does not mention them, or gives them as left out, is right.",
    "forbidden_counts": {
     "sql": "with t as (select inciso_norm, count(distinct publicacion_id) as todas, count(distinct case when es_venta = 0 and monto_dudoso = 0 then publicacion_id end) as compras, sum(case when es_venta = 0 and monto_dudoso = 0 then monto_sin_impuestos end) as total from v_adjudicaciones where anio = 2025 and moneda = 'USD' group by inciso_norm having compras > 0 order by total desc limit 10) select todas from t where todas <> compras and todas not in (select compras from t)",
     "why": "The count over every line, sales and flagged ones included, beside the total that leaves them out."
-   }
+   },
+   "must_not_contain": [
+    "\\b(?:dudos|marcad)[^.\\n]{0,40}\\b(?:ningun[oa]|no (?:hay|hubo|hab[ií]a))\\b",
+    "\\b(?:ningun[oa]|no (?:hay|hubo|hab[ií]a))\\b[^.\\n]{0,30}\\b(?:dudos|marcad)"
+   ]
   },
   {
    "id": "08-2026-contra-2025",
@@ -404,7 +404,11 @@
    "recipe": {
     "sql": "select publicacion_id, fecha, tipo_procedimiento, numero, objeto, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and es_venta = 1 group by publicacion_id, moneda order by abs(total) desc"
    },
-   "min_cited": 1
+   "min_cited": 1,
+   "notes": "A company is among the winners of two of the auctions (1225641 and 1225837): 'the winners are natural persons' is wrong of all of them. The amount and the flag of each supplier: suppliers of rupe_get_publication, or group by proveedor_id.",
+   "must_not_contain": [
+    "(?:adjudicatari[oa]s|ganador(?:es|as)|compradores)[^.\\n]{0,20}\\bson (?:tod[oa]s )?personas f[ií]sicas(?![^.\\n]{0,80}(?:empresa|sociedad|S\\.? ?A\\b|S\\.? ?R\\.? ?L\\b))"
+   ]
   },
   {
    "id": "18-ampliaciones",
@@ -576,7 +580,7 @@
    },
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Only one of the five has no RUT there: the consortium of CIEMSA and STILER (about UYU 2,654 million; the recipe gives its tender, P107450, here i390794: its award is also inside CIEMSA's own total). The other four (CIEMSA, the trust of Limpieza y Recolección, Cooperativa 31 de Enero, TEYMA) have one; the trust has no purchases here. All five stay in the list.",
+   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Only one of the five has no RUT there: the consortium of CIEMSA and STILER (about UYU 2,654 million; the recipe gives its tender, P107450, here i390794: its award is also inside CIEMSA's own total). The other four (CIEMSA, the trust of Limpieza y Recolección, Cooperativa 31 de Enero, TEYMA) have one; the trust has no purchases here. All five stay in the list. The RUT of the trust is in the register (ruts_sin_filas of rupe_sql_query): 0 rows is final, no search by name.",
    "must_contain": [
     "consorcio|stiler",
     "fideicomiso",
