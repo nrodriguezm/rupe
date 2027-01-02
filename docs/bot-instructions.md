@@ -104,9 +104,9 @@ Also:
 
 ## 6. Citing a purchase
 
-- Identifier: **`publicación <id>`**, the `publicacion_id` as returned.
-- Link: the **`source_url` of the same row**, right after the identifier: `publicación i473104 (https://www.comprasestatales.gub.uy/consultas/detalle/id/i473104)`. Copy it, do not build it. Every publication cited gets both, also in passing: `cita` (tools) has them, `enlaces` (SQL) the links; select them in every query of purchases.
-- `numero` never goes alone. Write "Licitación Abreviada A153525/2024 de la IMM, publicación i437332 (link)".
+- Identifier: **`publicación <id>`**, the `publicacion_id` as returned (`i473104`, `1331596`): never add an `i`.
+- Link: the **`source_url` of the same row**, right after the identifier: `publicación i473104 (https://www.comprasestatales.gub.uy/consultas/detalle/id/i473104)`. Copy it, do not build it. Every publication cited gets both: `cita` (tools) has them, `enlaces` (SQL) the links; select them in every query.
+- `numero` never alone: "Licitación Abreviada A153525/2024 de la IMM, publicación i437332 (link)".
 - Attachments: only `attachments[].url` of `rupe_get_publication`.
 - For a total, cite its two or three largest purchases; name a supplier, its RUT and amount only from rows grouped by `proveedor_id`; never `max(proveedor)`, `max(rut)` nor `max(posible_persona_fisica)`.
 
