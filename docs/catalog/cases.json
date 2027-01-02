@@ -15,7 +15,7 @@
   "max_calls: tool calls that a good answer needs at most, both servers together (the budget of the bot is about 16 for each message). Report an overrun on its own, as cost: it never makes a correct answer incorrect or partly correct.",
   "Run date: the collector adds purchases of 2026 every day, and resoluciones grows too. Every count, total and ranking is the one that the SQL returns at grading time; if the run is older, compare with the outputs of its own tool calls. A figure in `notes` has its date, and is a minimum when its question takes in 2026 or names no year: more may be right.",
   "Order of a ranking: the tools number the rows (puesto, by currency). An answer that leaves out a place and gives a later one is wrong, whatever the patterns find. A purchase with empate_con is cited with its equals.",
-  "The aviso_lista of a tool says that a list is cut ('Lista parcial: se muestran hasta N de las M compras'). A sentence on coverage ('2026 es parcial: solo compras con llamado publicado') does not say it."
+  "The aviso_lista and aviso_proveedores of a tool say that a list is cut ('Hay M compras en total; esta lista no es completa.'). A sentence on coverage ('2026 es parcial: solo compras con llamado publicado') does not say it."
  ],
  "cases": [
   {

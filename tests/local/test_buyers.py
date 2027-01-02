@@ -234,7 +234,12 @@ def test_without_awards_is_not_said_of_a_filter(database):
 def test_the_hint_for_a_client_without_describe_schema(database):
     for sql in ("select * from nada", "select nada"):
         hint = call_tool("rupe_sql_query", {"sql": sql})["error"]["hint"]
-        assert "Without that tool: compras, v_adjudicaciones" in hint and "pragma table_info(compras)" in hint
+        assert all(name in hint for name in ("compras (", "v_adjudicaciones", "compras_fts", "rupe_registro", "proveedores", "participantes", "relaciones", "pragma table_info(compras)"))
+        assert "only if you have that tool" in hint
+    for sql in ("select * from cobertura", "SELECT frase FROM coverage", "select cobertura from compras"):
+        hint = call_tool("rupe_sql_query", {"sql": sql})["error"]["hint"]
+        assert "no table" in hint and "`cobertura` of the result" in hint and "describe_schema" not in hint
+    assert "describe_schema" not in core._SQL_HINT
     assert "error" not in call_tool("rupe_sql_query", {"sql": "pragma table_info(compras)"})
 
 
