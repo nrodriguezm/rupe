@@ -287,3 +287,92 @@ def test_the_range_of_flagged_lines_that_is_true_is_accepted(answer, wrong):
 def test_the_plural_says_that_a_list_is_cut(answer):
     for number in ("26", "27"):
         assert re.search(CASES[number]["must_contain"][0], answer, re.I)
+
+
+# ---------------------------------------------------------------- found by the review
+
+def test_ties_through_renamed_places_and_numbers_by_purchase(database):
+    _many(database, 9)
+    _price(database, 900000, "800004", "800007")
+    ranked = "select publicacion_id, moneda, sum(monto_sin_impuestos) as total, row_number() over (partition by moneda order by sum(monto_sin_impuestos) desc) as r from v_adjudicaciones where anio = 2025 group by 1, 2"
+    for query in (f"with ranked as ({ranked}), top as (select publicacion_id, moneda, total, r as pos from ranked) select publicacion_id, moneda, total from top where moneda = 'UYU' and pos <= 2 order by total desc",
+                  "with t as (select publicacion_id, moneda, monto_sin_impuestos as total, row_number() over (partition by publicacion_id order by monto_sin_impuestos desc) as rn from v_adjudicaciones where anio = 2025) "
+                  "select publicacion_id, moneda, total from t where rn < 2 order by total desc limit 2"):
+        assert "aviso_empates" in sql(query) and "empates" not in sql(query)
+
+
+@pytest.mark.parametrize("query", [
+    "with t as (select 2 as o, '800000' as publicacion_id, 'UYU' as moneda, 100 as total union all select 1, '800001', 'UYU', '100') select publicacion_id, moneda, total from t order by o desc limit 1",
+    "with t as (select '800000' as publicacion_id, 'UYU' as moneda, 9e999 as total union all select '800001', 'UYU', 9e999) select * from t order by total desc limit 2",
+    "select null as publicacion_id, null as moneda, null as total order by total desc limit 1"])
+def test_odd_values_do_not_break_a_result(database, query):
+    assert "error" not in sql(query)
+
+
+def test_every_currency_keeps_its_ties(database):
+    with_ = "with t(publicacion_id, moneda, total) as (values " + ", ".join(f"('{c}{n:02}', '{c}', {base - n})" for c, base in (("AAA", 90000), ("BBB", 8000), ("CCC", 700)) for n in range(10)) + ", ('DDD01', 'DDD', 5), ('DDD02', 'DDD', 5)) "
+    result = sql(with_ + "select * from t order by total desc limit 31")
+    assert result["empates"] == [{"moneda": "DDD", "total": 5, "publicaciones": ["DDD01", "DDD02"]}]
+
+
+def test_ties_in_the_table_of_the_largest(database):
+    _many(database, 30)
+    _price(database, 1e6, *(f"8000{n:02}" for n in range(30) if n != 1))
+    database.execute("update compras set anio = 2024 where id = '800002'")
+    database.commit()
+    mayores.build(database)
+    database.commit()
+    query = "select publicacion_id, moneda, total_sin_impuestos from mayores_compras where moneda = 'UYU' {} order by total_sin_impuestos desc limit 1"
+    [tie] = sql(query.format(""))["empates"]
+    assert tie["publicaciones_total"] >= 28 and len(tie["publicaciones"]) == core.TIES
+    [tie] = sql(query.format("and inciso_norm = 'INTENDENCIA DE PRUEBA'"))["empates"]          # only what the query may see
+    assert len(tie["publicaciones"]) == 11
+
+
+@pytest.mark.parametrize("condition, there", [
+    ("es_venta = 0 and monto_dudoso = 0 and anio between 2024 and 2026", True), ("es_venta = 0 and fecha >= '2025-06-01'", False), ("es_venta = 0 and monto_dudoso = 1", False), ("not (es_venta = 0)", False),
+    ("anio = 2025", False)])
+def test_the_largest_of_the_years_only_beside_whole_years(database, condition, there):
+    _many(database, 3)
+    database.execute("update compras set anio = 2026, fecha = '2026-01-02' where id = '900001'")
+    database.commit()
+    mayores.build(database)
+    database.commit()
+    assert ("mayores_compras_por_anio" in sql(f"select anio, moneda, sum(monto_sin_impuestos) as total from v_adjudicaciones where {condition} group by anio, moneda")) == there
+
+
+def test_a_page_of_a_ranking_is_not_numbered_from_one(database):
+    query = "with t(quien, total) as (values ('A', 100), ('B', 90), ('C', 80), ('(personas físicas)', 70), ('D', 60)) select * from t order by total desc limit 5"
+    assert [p["puesto"] for p in sql(query)["puestos"]] == [1, 2, 3, 4]
+    assert "puestos" not in sql(query + " offset 2") and "puestos" not in sql(query.replace("limit 5", "limit 2, 5"))
+
+
+def test_the_totals_of_each_purchase_keep_every_currency_and_their_ties(database):
+    _many(database, 16)
+    other = _supplier(database, "FAKE IMPORTS INC")
+    _price(database, 500, *(f"8000{n:02}" for n in range(16)))
+    database.execute("insert into adjudicaciones (publicacion_id, orden, cantidad, precio_unitario, moneda, proveedor_id) values ('800001', 2, 1, 7, 'USD', ?)", (other,))
+    database.commit()
+    query = "select publicacion_id, proveedor, moneda, sum(monto_sin_impuestos) as total from v_adjudicaciones where anio = 2025 group by publicacion_id, moneda, proveedor_id order by total desc limit 3"
+    result = sql(query)["totales_por_publicacion"]
+    assert [p["publicacion_id"] for p in result if p["moneda"] == "USD"] == ["800001"]
+    first = next(p for p in result if p["moneda"] == "UYU")
+    assert len(first["empate_con"]) == 14 == len(first["enlaces_empate"]) and "empates" not in sql(query)
+    one = ("select publicacion_id, proveedor, sum(case when moneda = 'EUR' then 0 else monto_sin_impuestos end) as total from v_adjudicaciones where moneda = 'USD' and anio = 2025 group by publicacion_id, proveedor_id order by total desc")
+    assert [(p["moneda"], p["total_sin_impuestos"]) for p in sql(one)["totales_por_publicacion"]] == [("USD", 507)]
+
+
+def test_no_time_for_the_units_left_out_keeps_the_search(database, monkeypatch):
+    _many(database, 3)
+    _unit(database, "INTENDENCIA DE MONTEVIDEO", "800000", "800001")
+    _unit(database, "JUNTA DEPARTAMENTAL DE MONTEVIDEO", "800002")
+    rows = core._rows
+
+    def slow(conn, query, params=()):
+        if "count(*) as publicaciones from compras p" in query:
+            raise core.ToolError("timeout", "x")
+        return rows(conn, query, params)
+
+    monkeypatch.setattr(core, "_rows", slow)
+    search = call_tool("rupe_search_publications", {"buyer": "IMM"})
+    assert search["total"] == 2 and search["buyer_otras_unidades"] is None
