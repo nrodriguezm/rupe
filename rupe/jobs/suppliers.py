@@ -42,10 +42,14 @@ def build(conn) -> dict:
     # the register's name is the canonical one; the names seen on the pages stay as variants in proveedor_nombres
     registro = dict(conn.execute("select p.id, r.denominacion from proveedores p join rupe_registro r on r.rut = p.rut"
                                  " where r.denominacion <> ''").fetchall())
+    # by the canonical name alone: one page that writes a word too many must not make a company of a person
     conn.executemany(
         "update proveedores set nombre=?, nombre_norm=?, n_nombres=?, posible_persona_fisica=? where id=?",
-        [(name := registro.get(k, v[0]), norm(name), len(v), min(posible_persona_fisica(tipos[k], x) for x in {name, *v}), k)
+        [(name := registro.get(k, v[0]), norm(name), len(v), posible_persona_fisica(tipos[k], name), k)
          for k, v in names.items()])
+    # the rule may have changed since the register was loaded
+    conn.create_function("rupe_persona", 2, lambda tipo, nombre: posible_persona_fisica("RUT" if tipo == "EXTRANJERO" else tipo, nombre), deterministic=True)
+    conn.execute("update rupe_registro set posible_persona_fisica = rupe_persona(tipo_doc, denominacion) where posible_persona_fisica <> rupe_persona(tipo_doc, denominacion)")
     conn.execute("""
         with a as (select a.proveedor_id as k, count(distinct a.publicacion_id) as n, min(c.fecha) as d0, max(c.fecha) as d1
                    from v_lineas a join compras c on c.id = a.publicacion_id where c.estado like 'adjudicada%' group by 1),

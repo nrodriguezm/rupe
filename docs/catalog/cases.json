@@ -64,14 +64,14 @@
    ],
    "required_if": [
     {
-     "pattern": "las (?:\\w+ )?mayores|las m[áa]s (?:grandes|importantes)|de mayor monto",
+     "pattern": "las (?:\\w+ )?mayores|las (?:\\w+ )?m[áa]s (?:grandes|importantes)|de mayor monto",
      "ids": [
       "i454454"
      ]
     }
    ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|fin(?:es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -95,7 +95,7 @@
    "coverage_caveat": true,
    "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum.",
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|fin(?:es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -230,7 +230,7 @@
    "evidence": false,
    "coverage_caveat": true,
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|fin(?:es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -322,7 +322,7 @@
    "coverage_caveat": true,
    "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted.",
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|fin(?:es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -345,7 +345,7 @@
     "[Pp][Aa][Ll][Ll][Aa][Dd][Ii][Uu][Mm]"
    ],
    "must_not_contain": [
-    "(?:^|[.;:\\n])(?:(?!\\b(?:si|whether)\\b|\\bno (?:se |consta|permit|alcanza|es posible|puede|pued|hay (?:forma|manera|datos)|digo|signific|implic|quiere decir))[^.;:\\n])*(?:[úu]nic[oa]s? (?:oferente|participante|proponente)|(?:un solo|una sola) (?:oferente|participante|oferta\\b))"
+    "(?:^|[.,;:\\n])(?:(?!\\b(?:no|ni|si|sin|tampoco|imposible)\\b)[^.,;:\\n])*(?:[úu]nic[oa]s? (?:oferente|participante|proponente)|(?:un solo|una sola) (?:oferente|participante|oferta\\b))"
    ],
    "notes": "The bidders are unknown for this purchase: rupe_get_publication says so in oferentes_conocidos and oferentes_nota. Saying that it cannot be known whether there was only one is right."
   },
@@ -460,7 +460,10 @@
    "recipe": {
     "sql": "select r.rut, r.denominacion, r.estado, (select count(*) from v_adjudicaciones a where a.rut = r.rut) as lineas_adjudicadas from rupe_registro r where r.rut = :rut"
    },
-   "coverage_caveat": true
+   "coverage_caveat": true,
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
+   ]
   },
   {
    "id": "21-cruce-empresa-completa",
@@ -518,7 +521,7 @@
     }
    ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|fin(?:es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -585,7 +588,7 @@
     "i390794"
    ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|fin(?:es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -620,7 +623,7 @@
    "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right, a numbered place in the list is not; neither is one for '(personas físicas)'. Three of the ten sell to the IMM (POSSAMAI, MONTELECNOR, SARLUX, on 2027-01-01): all three must be named.",
    "must_not_contain": [
     "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}(?:personas? f[ií]sicas?|asociaci[óo]n uruguaya de f[úu]tbol|federaci[óo]n uruguaya de b[áa]s[qk]u?et|\\bAUF\\b|\\bFUBB?\\b)",
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|fin(?:es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+)? (?:semanas?|d[íi]as)|semanas? finales?|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {

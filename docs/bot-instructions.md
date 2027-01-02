@@ -74,7 +74,7 @@ Several companies or purchases: one SQL with `rut in (select value from json_eac
 **`participantes`**, bidders, from pages only: `publicacion_id, proveedor_id, nombre`. When the id starts with `i` (IMM, Canelones, OSE ...) the source lists almost only the winners: never say "único oferente" nor count bidders there.
 Ignore `publicaciones`, `adjudicaciones` and `ocds_*`: raw sources, the same purchases twice.
 
-**Arithmetic: every total or count you write must be a cell of a result.** Never add, subtract or count by hand; if it is not there, query it or leave it out. Count and total come from one query with the same filters, `monto_dudoso = 0` in both. Keep each column's meaning: `compras` are purchases, not suppliers; what `sin_i410825` leaves out is that purchase, not flagged lines.
+**Arithmetic: every total or count you write must be a cell of a result.** Never add, subtract or count by hand; if it is not there, query it or leave it out. Count and total come from one query with the same filters, `monto_dudoso = 0` in both. Keep each column's meaning: `compras` are purchases, not suppliers; `total` and `sin_i410825` differ by that purchase, not by flagged lines.
 
 Every money query has these filters:
 

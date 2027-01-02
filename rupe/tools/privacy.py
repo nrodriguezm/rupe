@@ -66,12 +66,12 @@ def mask_name(text: str, known: frozenset = frozenset()) -> str:
 
 
 def mask_address(text: str, known: frozenset = frozenset()) -> str:
-    """The name of the file at the end of an address. Ids of 7 digits stay unless written as a C.I."""
+    """A C.I. written as one anywhere in an address, and a known number in the name of the file at its end. Ids of 7 digits stay unless written as a C.I."""
     def one(m):
         d = re.sub(r"\D", "", m[0])
         return MASK if d in known and (len(d) == 8 or not m[0].isdigit()) else m[0]
 
-    head, slash, name = text.rpartition("/")
+    head, slash, name = mask_text(text).rpartition("/")
     return head + slash + _IN_ADDRESS.sub(one, name)
 
 

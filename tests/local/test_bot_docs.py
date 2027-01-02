@@ -153,16 +153,18 @@ def case(number):
 @pytest.mark.parametrize("answer, wrong", [
     ("Palladium fue el único oferente.", True), ("La ganó Palladium (única oferente): UYU 100", True), ("Hubo un solo oferente", True), ("- Único participante: PALLADIUM", True),
     ("No se sabe si fue el único oferente.", False), ("La fuente no permite decir si hubo un solo oferente", False), ("La ganó Palladium por UYU 1.000,50", False),
-    ("No hay datos para saber si Palladium fue la única oferente", False), ("No tiene impuestos. Palladium fue el único oferente", True)])
+    ("No hay datos para saber si Palladium fue la única oferente", False), ("No tiene impuestos. Palladium fue el único oferente", True),
+    ("Si bien no tiene número, Palladium fue el único oferente", True), ("No consta la fecha, y Palladium fue el único oferente", True),
+    ("No prueba que Palladium haya sido el único oferente", False), (core._BIDDERS_UNKNOWN, False)])
 def test_a_single_bidder_fails_case_14(answer, wrong):
     assert any(re.search(pattern, answer, re.I) for pattern in case("14")["must_not_contain"]) == wrong
 
 
 @pytest.mark.parametrize("answer, wrong", [
     ("2023 no incluye la segunda quincena de octubre", True), ("falta la última semana de octubre", True), ("faltan las últimas tres semanas de octubre", True),
-    ("faltan datos de fines de octubre", True), ("2023: sin resultados del 10 al 31 de octubre", False)])
+    ("faltan datos de fines de octubre", True), ("hasta el final de octubre", True), ("afines de octubre", False), ("2023: sin resultados del 10 al 31 de octubre", False)])
 def test_a_loose_wording_of_the_gap_fails(answer, wrong):
-    for number in ("02", "03", "09", "13", "21", "23", "24"):
+    for number in ("02", "03", "09", "13", "20", "21", "23", "24"):
         assert any(re.search(pattern, answer, re.I) for pattern in case(number)["must_not_contain"]) == wrong, number
     assert "2023: sin resultados del 10 al 31 de octubre" in TEXT
 
@@ -170,18 +172,26 @@ def test_a_loose_wording_of_the_gap_fails(answer, wrong):
 def test_the_second_largest_purchase_is_required_only_among_the_largest():
     [rule] = case("02")["required_if"]
     assert rule["ids"] == ["i454454"] and "i454454" not in case("02")["required_ids"]
-    for answer, asked in (("Las mayores compras son", True), ("Las dos mayores:", True), ("Por ejemplo, la publicación i412209", False)):
+    for answer, asked in (("Las mayores compras son", True), ("Las dos mayores:", True), ("las compras más grandes", True), ("Por ejemplo, la publicación i412209", False)):
         assert bool(re.search(rule["pattern"], answer, re.I)) == asked
 
 
 def test_the_count_with_every_line_is_forbidden_in_case_07(database):
-    """Two buyers in dollars: one with a sale besides its purchase, the other with two purchases."""
+    """A buyer with a purchase and a sale: 2 is wrong, until another buyer rightly has 2."""
     database.execute("update compras set anio = 2025, tipo_procedimiento = 'Venta/Arrendamiento por Remate' where id = '900001'")
     database.execute("update compras set anio = 2025 where id = 'i900003'")
     database.execute("update adjudicaciones set moneda = 'USD'")
     database.commit()
     assert run(case("07")["recipe"]["sql"])["rows"][0][1] == 1
     assert run(case("07")["forbidden_counts"]["sql"])["rows"] == [[2]]
+    for new in ("800001", "800002"):
+        database.execute("insert into compras (id, clase, fuente, fuente_lineas, inciso, inciso_norm, unidad_norm, anio, estado, n_items, lineas_faltantes, source_url) "
+                         "values (?, 'resultado', 'pagina', 'pagina', 'OTRO', 'OTRO', 'OTRO', 2025, 'adjudicada_totalmente', 1, 0, 'x')", (new,))
+        database.execute("insert into publicaciones (id, clase, estado, n_items, paginas_items, source_url, raw_path, capturado, n_capturas, parser_version) "
+                         "values (?, 'resultado', 'x', 1, 1, 'x', 'x', 'x', 1, 'x')", (new,))
+        database.execute("insert into adjudicaciones (publicacion_id, orden, cantidad, precio_unitario, moneda) values (?, 1, 1, 5, 'USD')", (new,))
+    database.commit()
+    assert run(case("07")["forbidden_counts"]["sql"])["rows"] == []
 
 
 @pytest.mark.parametrize("sql", [*EXAMPLES, *(s for case in CASES for s in statements(case))])

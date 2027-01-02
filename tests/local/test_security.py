@@ -216,6 +216,46 @@ def test_the_copy_holds_no_rut_of_a_possible_person(database, sole_proprietor, t
     assert "note" not in sql(f"select 1 from v_adjudicaciones where rut = '{COMPANY_RUT}' and anio = 1999")
 
 
+def test_one_noisy_spelling_does_not_make_a_company(database, sole_proprietor):
+    database.execute("insert into participantes values ('i900003', ?, 'GOMEZ INEXISTENTE PEDRO SERVICIOS SA')", (sole_proprietor,))
+    database.execute("update rupe_registro set posible_persona_fisica = 0")          # loaded under an older rule
+    suppliers.build(database)
+    assert database.execute("select posible_persona_fisica from proveedores where id = ?", (sole_proprietor,)).fetchone()[0] == 1
+    assert database.execute("select group_concat(posible_persona_fisica, '') from (select * from rupe_registro order by rut)").fetchone()[0] == "011"
+
+
+def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_path, monkeypatch):
+    """A 'RUT' of another length, documents that are not a C.I., a RUT without its first zero, C.I. numbers in addresses, the locality, and the files' lines."""
+    database.executemany("insert into documentos_personales (tipo_doc, numero) values (?, ?)", [("PASAPORTE", "AB-123456"), ("NIE", "700000000017"), ("GENERICO", COMPANY_RUT)])
+    database.execute("insert into proveedores (tipo_doc, doc, nombre, posible_persona_fisica) values ('RUT', '2134567899', 'ROJAS INEXISTENTE EVA', 1)")
+    database.execute("insert into proveedores (tipo_doc, doc, nombre) values ('EMPRESA_EXTRANJERA', 'AB 123456', 'FAKE INC')")
+    zero, text = "012345670014", "PASAPORTE AB123456, NIE 700000000017, RUT 12345670014 Y 21/999999/0032, EMPRESA 219999990016"
+    database.execute("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, localidad) "
+                     "values ('URUGUAY', 'RUT', ?, ?, 'DIAZ INEXISTENTE LUZ', 'DIAZ INEXISTENTE LUZ', 1, 'VILLA FICTICIA')", (zero, zero))
+    database.execute("insert into ocds_resultados (publicacion_id, release_id, archivo_anio, paquete, fecha, anio, estado, n_items) values ('900088', 'r', 2024, 'p', '2024-03-01', 2024, 'adjudicada', 1)")
+    database.execute("insert into ocds_adjudicaciones (publicacion_id, orden, descripcion, proveedor_id, proveedor_rut, proveedor_nombre, cantidad, monto_sin_impuestos, moneda) "
+                     "values ('900088', 1, ?, ?, ?, 'GOMEZ INEXISTENTE PEDRO', 1, 10, 'UYU')", (text, sole_proprietor, PERSON_RUT))
+    database.execute("insert into adjuntos (publicacion_id, tipo, url, nombre) values ('900001', 'pliego', '/Pliegos/ci 1.234.567-8/x_1234567.pdf', 'x_1234567.pdf')")
+    suppliers.build(database)
+    database.execute("update publicaciones_fts set items = ?", (text,))
+    database.commit()
+    full = call_tool("rupe_get_publication", {"publicacion_id": "900088"})
+    assert full["awards"][0]["rut"] is None and full["awards"][0]["proveedor"] == "GOMEZ INEXISTENTE PEDRO"
+    assert full["oferentes_conocidos"] is False                      # of a yearly file, without an i
+    target = tmp_path / "public" / "rupe.db"
+    publish.publish(settings.DB_PATH, target)
+    data = target.read_bytes()
+    for number in ("AB123456", "AB 123456", "700000000017", "2134567899", "12345670014", "21/999999/0032", PERSON_RUT, "1.234.567-8", "VILLA FICTICIA"):
+        assert number.encode() not in data, number
+    monkeypatch.setattr(settings, "DB_PATH", target)
+    for table in core.PUBLIC_FTS:
+        found = [sql(f"select count(*) from {table} where {table} match ?", params=[word])["rows"][0][0] for word in ("empresa", COMPANY_RUT, "700000000017", "12345670014")]
+        assert found[0] and found[1] and found[2:] == [0, 0], table
+    assert sql("select url, nombre from adjuntos where tipo = 'pliego'")["rows"] == [[f"/Pliegos/C.I. {privacy.MASK}/x_1234567.pdf", "x_1234567.pdf"]]
+    assert sql("select count(*) from ocds_adjudicaciones where proveedor_rut is null")["rows"] == [[1]]
+    assert "hidden" in call_tool("rupe_supplier_awards", {"name": PERSON_RUT})["error"]["message"]
+
+
 def test_publish_command_and_failures(database, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PUBLIC_DB_PATH", tmp_path / "p" / "rupe.db")
     assert cli.main(["publish"]) == 0 and cli.main(["publish"]) == 0          # also over an older copy

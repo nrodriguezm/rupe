@@ -343,7 +343,7 @@ def _dates(date_from, date_to, column: str) -> tuple[list[str], list]:
 
 
 # The RUT of a possible natural person is a number of that person. `rupe publish` takes it out of the served copy; the tools do not give it from any database.
-_SUPPLIER = ("id as proveedor_id, nombre, tipo_doc, case when posible_persona_fisica = 0 then rut end as rut, rut_valido, posible_persona_fisica, n_adjudicaciones, n_participaciones, "
+_SUPPLIER = ("id as proveedor_id, nombre, tipo_doc, case when posible_persona_fisica = 0 then rut end as rut, case when posible_persona_fisica = 0 then rut_valido end as rut_valido, posible_persona_fisica, n_adjudicaciones, n_participaciones, "
              "primera_fecha, ultima_fecha, en_rupe, rupe_estado")
 
 

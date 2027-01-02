@@ -113,8 +113,9 @@ def documento_ocds(identificador: str) -> tuple[str, str]:
 
 # ---------------------------------------------------------------- is this supplier a natural person?
 
-_LEGAL = frozenset("SA SAIC SAS SRL LTDA LIMITADA CIA SC SCA SCS SAU INC LLC LTD CORP GMBH SL SPA BV NV AG PLC "
-                   "ANONIMA SOCIEDAD SRLTDA".split())
+# A legal form. Left out: CIA, a surname too, and AG, BV, NV, SL, SPA, as likely two initials. 'SA' counts inside a name ('X SA EN LIQUIDACION'),
+# but not as its first word, where it is the surname, unless written 'S A'.
+_FORMAS = frozenset("SA SAIC SAS SRL LTDA LIMITADA SC SCA SCS SAU INC LLC LTD CORP GMBH PLC ANONIMA SOCIEDAD SRLTDA COLECTIVA COMANDITA GIE SUCURSAL".split())
 _ORG = frozenset("""
     COMPANIA ONG COOPERATIVA COOPERATIVAS ASOCIACION FUNDACION CLUB MINISTERIO BANCO INSTITUTO INSTITUCION COMISION
     CONSORCIO UNIVERSIDAD FACULTAD FEDERACION SINDICATO CORPORACION AGENCIA ADMINISTRACION JUNTA TRIBUNAL PRESIDENCIA
@@ -132,9 +133,6 @@ def _tokens(nombre: str) -> list[str]:
     return text.split()
 
 
-# Left out: CIA, a surname too, and the ones that are as likely two initials. 'SA' counts inside a name ('X SA EN LIQUIDACION'), but
-# not as its first word, where it is the surname, unless written 'S A'.
-_FORMAS = _LEGAL - {"CIA", "AG", "BV", "NV", "SL", "SPA"} | {"COLECTIVA", "COMANDITA", "GIE", "SUCURSAL"}
 # Also surnames or given names in the register: on their own they prove nothing.
 _AMBIGUAS = frozenset("CAMARA IGLESIA CAJA BANCO URUGUAY CORREO JUNTA CONGRESO".split())
 _MAS_ORG = frozenset("""
@@ -149,8 +147,7 @@ _SEGURAS = (_ORG | _MAS_ORG) - _AMBIGUAS
 
 
 def es_organizacion(nombre: str) -> bool:
-    """True only when the name says so: a legal form or a word of organisations. For what leaves this database. The
-    opposite default of `posible_persona_fisica`: a name that says nothing ('PEREZ INEXISTENTE JUANA') is a person."""
+    """True only when the name says so: a legal form or a word of organisations that is not a surname too."""
     key = nombre_clave(re.sub(r"^\W*(?:(?:DE|DA) )?S[AÁ] ", "", nombre or "", flags=re.I))
     return any(w in _FORMAS or w in _SEGURAS for w in key.split()) or bool(re.search(r"\bY CIA\b|^CRUZ ROJA\b", key))
 
@@ -160,13 +157,11 @@ _INDEFINIDOS = frozenset({"GENERICO", "OTRO"})
 
 
 def posible_persona_fisica(tipo_doc: str, nombre: str) -> int:
-    """1 unless something says this is not an individual (same negative rule as the sister project:
-    over-flagging is the safe side). Sole proprietors trade under their own name with a RUT."""
+    """1 unless the name says that this is an organisation (`es_organizacion`) or is a single word. Over-flagging is the safe side: the RUT of who
+    is flagged is not served. Neither a digit nor a word that is also a surname (CAMARA, BANCO) proves anything. Sole proprietors trade under their
+    own name with a RUT."""
     if tipo_doc in PERSONALES and not (tipo_doc in _INDEFINIDOS and es_organizacion(nombre)):
         return 1
     if tipo_doc != "RUT" or es_organizacion(nombre):
         return 0
-    words = _tokens(nombre)
-    if any(w in _LEGAL or w in _ORG for w in words) or any(ch.isdigit() for ch in nombre or ""):
-        return 0
-    return int(len(words) >= 2)
+    return int(len(_tokens(nombre)) >= 2)

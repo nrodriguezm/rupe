@@ -1,12 +1,4 @@
-# Sample data snapshots
+# Samples of the legacy collectors
 
-These snapshots are generated from live sources for development and validation.
-- `rss_items_sample.json`: first 25 parsed RSS items
-- `detail_1324132.json`: parsed detail sample for one call
-
-Regenerate manually:
-
-```bash
-python pipeline/collectors/compras_rss.py > rss_preview.json
-python pipeline/collectors/compras_details.py 1324132 > detail_1324132.json
-```
+- `rss_items_sample.json`: 25 items of the site's list, as published on 2026-04 (only what is bought, by whom and when)
+- `detail_900001.json`: the shape of a parsed detail page. Invented: real pages name a contact person, so none goes in this repo.
