@@ -1157,7 +1157,7 @@ def _by_supplier(conn, ids: list, masked: bool = True) -> list[dict]:
     ids = list(dict.fromkeys(i for i in ids if isinstance(i, str)))[:SQL_LIST_PURCHASES]
     try:
         rows = [dict(r) for r in conn.execute(
-            f"select {who}, {_rut_column(masked)}, posible_persona_fisica, "
+            f"select {who}, {_rut_column(masked)}{_document_columns(masked)}, posible_persona_fisica, "
             f"count(distinct proveedor_id) as proveedores, moneda, {_AMOUNTS} from v_adjudicaciones where publicacion_id in ({_marks(ids)}) "
             "group by publicacion_id, quien, moneda order by publicacion_id, moneda, abs(sum(monto_sin_impuestos)) desc", ids)]
         each: dict[str, set] = {}
@@ -1467,8 +1467,13 @@ def _rut_column(masked: bool, column: str = "rut", name: str = "rut", flag: str 
     return f"case when {flag} = 0 then {column} end as {name}" if masked else f"{column} as {name}"
 
 
+def _document_columns(masked: bool, prefix: str = "") -> str:
+    """To follow a rut: the document of who has none. Nothing with the masking on. Filled by `rupe publish`, so null in the full database."""
+    return "" if masked else f", {prefix}documento_tipo, {prefix}documento_numero"
+
+
 def _supplier_columns(masked: bool) -> str:
-    return (f"id as proveedor_id, nombre, tipo_doc, {_rut_column(masked)}, {_rut_column(masked, 'rut_valido', 'rut_valido')}, posible_persona_fisica, n_adjudicaciones, n_participaciones, "
+    return (f"id as proveedor_id, nombre, tipo_doc, {_rut_column(masked)}{_document_columns(masked)}, {_rut_column(masked, 'rut_valido', 'rut_valido')}, posible_persona_fisica, n_adjudicaciones, n_participaciones, "
             "primera_fecha, ultima_fecha, en_rupe, rupe_estado")
 
 
@@ -1480,13 +1485,25 @@ _BY_NAME = """
 
 
 _LIKE_A_RUT = re.compile(r"\D*(\d\D?){11,12}\D*")
+_DOCUMENT_LABEL = re.compile(r"^\s*(?:c\.?\s?i\b\.?|c[eé]dula|pasaporte|documento)[\s:.]*", re.I)
+
+
+def _find_document(conn, text: str) -> list[dict]:
+    """By the number of another document, whatever its punctuation: '1.234.567-8', 'AB 123456'."""
+    number = re.sub(r"[\W_]", "", _DOCUMENT_LABEL.sub("", text)).upper()
+    if sum(c.isdigit() for c in number) < 5 or len(number) > 30:
+        return []
+    return _rows(conn, f"select {_supplier_columns(False)} from proveedores where documento_numero is not null "
+                       "and upper(replace(replace(replace(replace(documento_numero, '.', ''), '-', ''), ' ', ''), '/', '')) = ? order by n_adjudicaciones desc, id", (number,))
 
 
 def _find(conn, text: str, limit: int, masked: bool = True) -> list[dict]:
     columns = _supplier_columns(masked)
     rut = normalize_rut(text) if _LIKE_A_RUT.fullmatch(text) else None
     if rut:
-        return _rows(conn, f"select {columns} from proveedores where rut = ?", (rut,))
+        return _rows(conn, f"select {columns} from proveedores where rut = ?", (rut,)) or ([] if masked else _find_document(conn, text))
+    if not masked and (found := _find_document(conn, text)):
+        return found
     as_written = _BY_NAME.format(columns=columns, key="rupe_norm(nombre)", own="nombre_norm", where="{where}"), text
     # 'ciemsa' and 'C.I.E.M.S.A.' are written 'C I E M S A'
     joined = _BY_NAME.format(columns=columns, key="rupe_iniciales(nombre)", own="rupe_iniciales(nombre)", where="{where}"), unir_iniciales(text[:NORM_MAX_CHARS])
@@ -1507,7 +1524,7 @@ def _registered(conn, rut, name, masked: bool = True) -> list[dict]:
         if not params:
             return []
         where += " and posible_persona_fisica = 0 and rut is not null" if masked else ""
-    found = _rows(conn, f"select null as proveedor_id, denominacion as nombre, tipo_doc, {_rut_column(masked)}, null as rut_valido, posible_persona_fisica, 0 as n_adjudicaciones, "
+    found = _rows(conn, f"select null as proveedor_id, denominacion as nombre, tipo_doc, {_rut_column(masked)}{_document_columns(masked)}, null as rut_valido, posible_persona_fisica, 0 as n_adjudicaciones, "
                         "0 as n_participaciones, null as primera_fecha, null as ultima_fecha, 1 as en_rupe, estado as rupe_estado "
                         f"from rupe_registro where {where} order by denominacion_norm, rut limit 10", params)
     for item in found:
@@ -1940,10 +1957,11 @@ _NOTES = [
 # The notes of a database where nothing is withheld, in the place of those that say otherwise.
 _NOTES_UNMASKED = {
     0: "RUT is 12-digit TEXT ('216605180015'); the same key as actores.rut in the resoluciones database. Compare as text. Suppliers with posible_persona_fisica = 1 "
-       "have it too; it is null only for those identified by another document (tipo_doc).",
+       "have it too; it is null only for those identified by another document: documento_tipo and documento_numero have it (C.I., passport, foreign number ...). It is not a RUT: never join on it.",
     10: "Rankings: a supplier with posible_persona_fisica = 1 may be an individual trading under their own name. The flag only says so: names and RUTs are given for them as for the others.",
+    12: _NOTES[12].replace("number not available", "documento_numero only when proveedores has them too"),
 }
-assert _NOTES[0].startswith("RUT is") and _NOTES[10].startswith("Rankings:")
+assert _NOTES[0].startswith("RUT is") and _NOTES[10].startswith("Rankings:") and "number not available" in _NOTES[12]
 
 
 def _notes(masked: bool) -> list[str]:
@@ -2085,7 +2103,7 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
         dates, dparams = _dates(date_from, date_to, "fecha")
         full, params2 = " and ".join([cond, "es_venta = 0", *dates]), [*params, *dparams]
         # every supplier in one read of the lines, which is slow for the largest buyers: the ranking of each currency, and companies and individuals apart
-        everyone = _rows(conn, f"select proveedor_id, proveedor, rut, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS}, posible_persona_fisica as persona, sum(monto_dudoso = 0) as sanas, "
+        everyone = _rows(conn, f"select proveedor_id, proveedor, rut{_document_columns(masked)}, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS}, posible_persona_fisica as persona, sum(monto_dudoso = 0) as sanas, "
                                f"sum(case when monto_dudoso = 0 then monto_sin_impuestos end) as sin_dudosas from v_adjudicaciones where {full} and proveedor_id is not null group by proveedor_id, moneda", params2)
         kinds, ranked = {}, {}
         for row in everyone:
@@ -2259,6 +2277,7 @@ def search_publications(query: str = "", buyer: str | None = None, clase: str | 
         conn.close()
 
 
+_LINE_DOCUMENT = "".join(f", (select v.{c} from proveedores v where v.id = proveedor_id) as {c}" for c in ("documento_tipo", "documento_numero"))
 _BIDDERS_UNKNOWN = ("oferentes desconocidos: para esta publicación la fuente da solo, o casi solo, a los ganadores. No decir que hubo un solo oferente "
                     "ni cuántos se presentaron")
 
@@ -2278,7 +2297,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
         pid = pub["publicacion_id"]
         if pub["clase"] == "resultado":
             pub["awards"] = _rows(conn, "select item_nro, descripcion, caracteristicas, proveedor_nombre as proveedor, "
-                                        f"{_rut_column(masked, 'proveedor_rut', flag='(select posible_persona_fisica from proveedores v where v.id = proveedor_id)')}, cantidad, unidad, "
+                                        f"{_rut_column(masked, 'proveedor_rut', flag='(select posible_persona_fisica from proveedores v where v.id = proveedor_id)')}{'' if masked else _LINE_DOCUMENT}, cantidad, unidad, "
                                         "precio_unitario, monto_sin_impuestos, monto_con_impuestos, moneda, moneda_inferida from v_lineas "
                                         "where publicacion_id = ? order by orden limit ?", (pid, n))
             pub["totals"] = _rows(conn, "select moneda, count(*) as lineas, round(sum(monto_sin_impuestos), 2) as total_sin_impuestos, "
@@ -2295,12 +2314,12 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
             if conn.execute("select 1 from v_adjudicaciones where publicacion_id = ? and es_venta = 1", (pid,)).fetchone():
                 pub["es_venta"] = True
                 pub["es_venta_nota"] = "venta, arrendamiento o concesión: los montos negativos son ingresos del Estado, no compras"
-            suppliers = _rows(conn, f"select proveedor_id, proveedor, {_rut_column(masked)}, posible_persona_fisica, moneda, count(*) as lineas, {_TOTALS}, {_SANE}, "
+            suppliers = _rows(conn, f"select proveedor_id, proveedor, {_rut_column(masked)}{_document_columns(masked)}, posible_persona_fisica, moneda, count(*) as lineas, {_TOTALS}, {_SANE}, "
                                     "count(*) over () as filas_en_total from v_adjudicaciones where publicacion_id = ? group by proveedor_id, moneda "
                                     "order by moneda, abs(sum(monto_sin_impuestos)) desc limit ?", (pid, SUBLIST_MAX))
             pub["suppliers_total"] = _pop_total(suppliers)
             pub["suppliers"] = _only_when_dubious(suppliers)
-            pub["participants"] = _rows(conn, f"select v.nombre, {_rut_column(masked, 'v.rut', flag='v.posible_persona_fisica')}, v.tipo_doc from participantes t join proveedores v on v.id = t.proveedor_id "
+            pub["participants"] = _rows(conn, f"select v.nombre, {_rut_column(masked, 'v.rut', flag='v.posible_persona_fisica')}{_document_columns(masked, 'v.')}, v.tipo_doc from participantes t join proveedores v on v.id = t.proveedor_id "
                                               "where t.publicacion_id = ? order by v.nombre limit 100", (pid,))
             pub["participants_total"] = conn.execute("select count(*) from participantes where publicacion_id = ?", (pid,)).fetchone()[0]
             if pid.startswith("i") or pub["fuente_lineas"] == "archivo":
@@ -2340,7 +2359,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
             pub["note"] += (". related_totals counts and adds related by kind and currency, WITH taxes; extensions_totals adds the lines of the publications in extensions, WITHOUT taxes: "
                             "the same extensions seen twice. Both are final, over every row of this publication: copy one, never add the two nor the rows yourself, and do not query again to check")
         if any(row["rut"] is None for row in [*pub.get("awards", []), *pub.get("participants", [])]):
-            pub["note"] += ". rut null: a supplier without a RUT, " + ("or a possible natural person, whose number is not given" if masked else "identified by another document")
+            pub["note"] += ". rut null: a supplier without a RUT, " + ("or a possible natural person, whose number is not given" if masked else "identified by another document: documento_tipo and documento_numero")
         if pub["lineas_faltantes"]:
             pub["note"] += ". The last lines of this purchase are missing: totals is a minimum"
         if pub["clase"] == "resultado" and not (pub["estado"] or "").startswith("adjudicada"):
@@ -2387,7 +2406,7 @@ TOOLS: list[Tool] = [
                "max_rows": {"type": "integer", "description": "Row cap (default 200, max 2000).", "minimum": 1, "maximum": SQL_MAX_ROWS_HARD}}, ["sql"]),
          sql_query),
     Tool("rupe_find_supplier",
-         "Find state suppliers by RUT (12 digits, any punctuation) or by words of the name. Returns proveedor_id, RUT, the canonical name (the RUPE "
+         f"Find state suppliers by RUT (12 digits, any punctuation){'' if settings.MASK else ', by the number of another document (C.I., passport)'} or by words of the name. Returns proveedor_id, RUT{'' if settings.MASK else ' (or documento_tipo and documento_numero)'}, the canonical name (the RUPE "
          "register's when the RUT is in it), the spellings seen, how many publications they won or took part in, first / last date and register status.",
          _obj({"text": {"type": "string", "description": "A RUT, or words that must all be in the name."}, "limit": _LIMIT_P}, ["text"]),
          find_supplier),

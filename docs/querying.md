@@ -73,6 +73,7 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
 - `v_lineas`: every line as published, also those of void or rejected outcomes and short lists, which `v_adjudicaciones` leaves out.
 - `proveedores`: one row per document. `rut` is filled only for RUTs. `nombre` is the register's when the RUT is in it (`en_rupe = 1`), else
   the spelling seen most; `proveedor_nombres` has every spelling seen. `en_rupe = 0`: the RUT is not in the register. `rupe_estado`: its status there.
+  `documento_tipo`, `documento_numero`: the document of a supplier without a RUT, only in a copy published [without the masking](#without-the-masking); null everywhere else.
 - `participantes` (bidders, losers included; pages only), `relaciones` (extensions, renewals, adjustments printed on the page), `adjuntos` (links on the page),
   `rupe_registro` (the register, below), `rupe_archivos` and `ocds_archivos` (which files they came from).
 
@@ -186,6 +187,9 @@ Also:
 - The tools give the RUT of a supplier with `posible_persona_fisica = 1`, name it in `top_suppliers_by_currency` (with the flag in the row) and in `proveedores_por_publicacion`, find it in the register by name, and say nowhere that
   something is hidden. The flag stays. `natural_persons` is still what they add up to.
 - The results are not masked again.
+- `rupe publish` also gives each supplier without a RUT the type and number of its document (C.I., passport, foreign number ...), in `documento_tipo` and `documento_numero` of `proveedores`, `v_adjudicaciones`,
+  `v_proveedor_anual` and `v_comprador_proveedor`. The tools return the pair beside every `rut`, and `rupe_find_supplier` finds a supplier by that number. It is never in `rut`, which the sister project joins on.
+  `rupe_registro` has it only for those that are in `proveedores` too: the other individuals of the register keep an opaque reference.
 
-It does not change barrier 2: `documentos_personales` is never in the copy, so a supplier identified by a C.I. or a passport has its name and no number (`tipo_doc` says which document), unless a text has it. `rupe export-ruts` still writes organisations only.
+It does not change barrier 2: `documentos_personales` is never in the copy nor readable. In the full database (shell, stdio) the two columns are null. `rupe export-ruts` still writes organisations only.
 A server with the masking on refuses an unmasked copy. A server without it that finds a masked copy (published before the change) still says what is hidden.

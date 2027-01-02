@@ -44,10 +44,15 @@ def test_the_copy_is_as_the_full_database(database, sole_proprietor, tmp_path, m
     monkeypatch.setattr(settings, "MASK", False)
     full, target = settings.DB_PATH, tmp_path / "public" / "rupe.db"
     tables = ("proveedores", "proveedor_nombres", "rupe_registro", "adjudicaciones", "ocds_adjudicaciones", "participantes", "adjuntos", "compras", "items_llamado")
-    before = {t: sql(f"select * from {t}")["rows"] for t in tables}
+
+    def contents():             # apart from the documents, which only the copy has: test_personal_documents.py
+        results = {t: sql(f"select * from {t}") for t in tables}
+        return {t: [[v for c, v in zip(r["columns"], row) if not c.startswith("documento_")] for row in r["rows"]] for t, r in results.items()}
+
+    before = contents()
     publish.publish(full, target)
     monkeypatch.setattr(settings, "DB_PATH", target)
-    assert {t: sql(f"select * from {t}")["rows"] for t in tables} == before
+    assert contents() == before
     assert core.is_public_copy() and core.is_unmasked_copy() and not core.masking()
     for table in core.PUBLIC_FTS:
         assert sql(f"select count(*) from {table} where {table} match 'ferreteria'")["rows"] != [[0]]
