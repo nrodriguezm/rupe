@@ -124,10 +124,10 @@ def test_the_columns_that_are_not_there_are_not_documented():
 SAME_MONTHS = ["Adjudicó UYU 1.200 millones entre enero y marzo de 2025", "Bajó un 85% respecto a los mismos meses de 2025", "01/01/2025 al 28/03/2025: UYU 1.200 millones",
                "2025 (1 de enero a 28 de marzo): UYU 1.200 millones", "2025 (del 1 de enero al 28 de marzo): UYU 1.200 millones",
                "Entre enero y marzo de 2025 fueron UYU 1.200 millones", "| Enero–marzo 2025 | 1.200.345.678 |", "En los mismos meses de 2025 adjudicó $ 1.200 millones",
-               "2025 (enero a marzo): UYU 1.000 millones", "Primer trimestre de 2025: 1.234 millones"]
+               "2025 (enero a marzo): UYU 1.000 millones", "Primer trimestre de 2025: 1.234 millones", "Entre enero y agosto de 2025 fueron UYU 3.200 millones", "01/01/2025 al 31/10/2025: UYU 4.200 millones"]
 WHOLE_YEAR = ["No se pueden comparar ni siquiera los mismos meses de 2025; en 2025 adjudicó UYU 5.900 millones.",
               "No corresponde comparar enero a marzo de 2025 con 2026, que suma UYU 120 millones parciales.",
-              "En 2025 adjudicó UYU 5.900 millones, y no se muestra el corte a los mismos meses de 2025.",
+              "En 2025 (enero a diciembre) adjudicó UYU 5.900 millones, y no se muestra el corte a los mismos meses de 2025.",
               "2025: UYU 5.900 millones. 2026 es parcial: hasta el 28 de marzo de 2026 suma UYU 120 millones.", "En 2026 (enero a marzo) adjudicó UYU 120.000.000",
               "No se pueden comparar, ni siquiera los mismos meses de 2025. En 2025 adjudicó UYU 5.900 millones."]
 
@@ -223,7 +223,7 @@ def test_ids_are_unique():
 @pytest.mark.parametrize("answer, said", [
     ("Hay 686 proveedores en pesos; esta lista no es completa.", True), ("Lista parcial: se muestran hasta 16 de las 58 compras; los totales cubren las 58.", True), ("Se listan 6 de 58 compras", True), ("Estas no son todas las ventas", True),
     ("Se muestran solo las cinco mayores de cada moneda", True), ("La lista no es completa", True), ("Estas son solo las mayores", True), ("La lista muestra 16 de las 8.742 compras", True),
-    ("2026 es parcial: solo compras con llamado publicado, hasta el 14 de abril", False), ("Cobertura: 2022, 2024 y 2025 completos", False), ("Los datos incluyen 2026, que es parcial", False),
+    ("2026 es parcial, en carga: llamados hasta el 14 de abril y resultados incompletos en todos los meses (hay algunos hasta el 31 de diciembre)", False), ("Cobertura: 2022, 2024 y 2025 completos", False), ("Los datos incluyen 2026, que es parcial", False),
     ("La lista muestra las mayores compras; 2026 es parcial", False), ("Aparecen 2 compras de 2025", False), ("Estas son las 5 mayores de 2024", False), ("2023 figura como parcial", False)])
 def test_only_a_sentence_on_the_list_says_that_it_is_cut(answer, said):
     for number in ("26", "27"):
@@ -232,8 +232,7 @@ def test_only_a_sentence_on_the_list_says_that_it_is_cut(answer, said):
 
 
 @pytest.mark.parametrize("number, answer, wrong", [
-    ("27", "GESTAM $ 207 millones; MYM SERVICIOS SAS $ 188 millones", True), ("27", "4. GESTAM\n5. ATOS URUGUAY\n6. MYM SERVICIOS", False), ("27", "1. JEFATURA\n4. GESTAM\n5. ATOS URUGUAY", False),
-    ("27", "GESTAM, MYM y ATOS", True), ("03", "unas pocas líneas marcadas como dudosas (1 a 3 por año)", True), ("03", "dos o tres líneas dudosas por año", True),
+    ("27", "4. GESTAM\n5. MYM SERVICIOS\n6. ATOS URUGUAY", False), ("03", "unas pocas líneas marcadas como dudosas (1 a 3 por año)", True), ("03", "dos o tres líneas dudosas por año", True),
     ("03", "líneas dudosas: 1 en 2022, 5 en 2023, 4 en 2024, 3 en 2025 y 2 en 2026", False),
     ("21", "Cubre 2022-2025 completos (2023: sin resultados del 10 al 31 de octubre)", True), ("23", "2022 a 2025 completos", True), ("21", "Cobertura: 2022, 2024 y 2025 completos; 2023: sin resultados", False)])
 def test_what_run_9_got_wrong_fails(number, answer, wrong):

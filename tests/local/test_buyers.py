@@ -68,7 +68,7 @@ def test_a_buyer_with_calls_only(state):
     state.execute("update compras set clase = 'llamado', estado = 'llamado' where inciso_norm = 'INTENDENCIA DE CANELONES'")
     state.commit()
     coverage = found("IM Canelones")[1]["coverage"]
-    assert coverage["ultimo_resultado_del_comprador"] is None and "None" not in coverage["aviso"] and "this buyer has none" in coverage["aviso"]
+    assert coverage["ultimo_resultado_del_comprador"] is None and "None" not in coverage["aviso"] and "This buyer has no outcome here" in coverage["aviso"]
 
 
 def test_a_short_word_is_a_whole_word(state):
@@ -108,7 +108,7 @@ def test_the_notice_has_the_last_outcome_of_the_buyer(state):
     for tool, arguments in (("rupe_search_publications", {}), ("rupe_buyer_awards", {}), ("rupe_supplier_awards", {"rut": "219999990016"})):
         coverage = call_tool(tool, arguments | {"buyer": "UTE"})["coverage"]
         day = state.execute("select fecha from compras where inciso_norm like '%USINAS%'").fetchone()[0]
-        assert coverage["ultimo_resultado_del_comprador"] == day and f"of this buyer is of {day}" in coverage["aviso"]
+        assert coverage["ultimo_resultado_del_comprador"] == day and f"ultimo_resultado_del_comprador ({day}) is the latest outcome loaded" in coverage["aviso"]
     assert "ultimo_resultado" in call_tool("rupe_search_publications", {})["coverage"]
 
 

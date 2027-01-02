@@ -24,7 +24,7 @@ Guidance for agents working in this repo. [README.md](README.md) has the command
 | `rupe/sql/schema.sql` | tables and views, applied by `rupe/db.py` when a command opens the database |
 | `rupe/tools/core.py` | the seven tools, one registry for shell, MCP and Python |
 | `rupe/collector/`, `rupe/jobs/collect.py`, `scripts/collect_loop.sh` | the collector and its loop |
-| `rupe/jobs/recoleccion.py` | how far it got, for the coverage that the tools declare |
+| `rupe/jobs/recoleccion.py`, `rupe/jobs/cobertura.py` | which days it read whole, and how much of each month is loaded, for the coverage that the tools declare |
 | `docs/bot-instructions.md` | what the chatbot reads: under 18,000 characters, and every query in it is tested |
 | `docs/catalog/cases.json` | questions to test the chatbot; the rules are in its `about` |
 

@@ -13,7 +13,7 @@
 | Period | Base | What is still needed |
 |---|---|---|
 | Closed years with a file (2022 to 2025) | the file | nothing. Do not crawl them again: the 9,752 calls without outcome have none in the files either |
-| 2026 | pages: what the collector has read (`recoleccion`) | the 2026 file, due in January or February 2027 (not there on 2027-01-02). It brings the extensions and the lines after number 100 |
+| 2026 | pages: what the collector has read (`recoleccion_tramos`; by month, `cobertura_mensual`) | the 2026 file, due in January or February 2027 (not there on 2027-01-02). It brings the extensions and the lines after number 100 |
 | Current year | the collector | see below |
 | Before 2022 | nothing loaded | the same dataset has a file per year since 2002; each takes under a minute and about 230 MB |
 

@@ -180,6 +180,10 @@ class Collector:
             elif item.modificado and item.modificado.astimezone(UTC).strftime(UTC_FORMAT) > seen:
                 changed += 1                   # e.g. a call whose outcome was published that day
                 state.want(self.state, "detalle", item.id, "modificada")
+        before = self.state.execute("select leido_en from listas where lista = ? and dia = ?", (lista, day.isoformat())).fetchone()
+        if before and datetime.strptime(before[0], UTC_FORMAT).replace(tzinfo=UTC).astimezone(LOCAL).date() <= day:
+            # that reading was of a day that was not over: what was published later is only in the queue now
+            self.state.execute("update listas set completa = 0 where lista = ? and dia = ?", (lista, day.isoformat()))
         self.state.execute("insert into listas (lista, dia, listadas, leido_en) values (?,?,?,?) on conflict do update "
                            "set listadas = excluded.listadas, leido_en = excluded.leido_en", (lista, day.isoformat(), len(items), read))
         self.state.commit()
