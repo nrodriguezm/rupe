@@ -78,10 +78,12 @@ def test_the_sentence_follows_the_collector_until_the_year_is_complete(state):
     assert state.execute("select completo from cobertura_mensual where anio = 2026 and mes < 3 order by mes").fetchall()[0][0] == 1
     found, year = coverage_with(state, llamados=[("2026-04-01", "2026-12-31")], resultados=[("2026-01-01", "2026-12-30")])
     assert year["estado"] == "en carga"
-    for first in ("2026-01-01", "2026-04-01"):
-        found, year = coverage_with(state, llamados=[(first, "2027-01-03")], resultados=[("2026-01-01", "2027-01-03")])
-        assert year["frase"] == f"2026 completo según las listas del sitio, sin ampliaciones y con {BEFORE}" and year["estado"] == "completo"
-        assert "ultimo_resultado_nota" not in found and "say that they are partial" not in found["aviso"].split("2026: read whole")[1] and "Do not compare" in found["aviso"]
+    # the calls of January to March are listed last
+    found, year = coverage_with(state, llamados=[("2026-01-01", "2026-02-01"), ("2026-04-01", "2027-01-03")], resultados=[("2026-01-01", "2027-01-03")])
+    assert year["frase"] == "2026 es parcial, en carga: llamados hasta el 31 de diciembre y resultados completos, sin ampliaciones" and year["llamados_listados_desde"] == "2026-04-01"
+    found, year = coverage_with(state, llamados=[("2026-01-01", "2027-01-03")], resultados=[("2026-01-01", "2027-01-03")])
+    assert year["frase"] == f"2026 completo según las listas del sitio, sin ampliaciones y con {BEFORE}" and year["estado"] == "completo"
+    assert "ultimo_resultado_nota" not in found and "say that they are partial" not in found["aviso"].split("2026: read whole")[1] and "Do not compare" in found["aviso"]
     assert len(year["no_incluye"]) == 3 and year["compras_con_lineas_faltantes"] == 1
 
 
@@ -187,3 +189,16 @@ def test_income_of_the_state_says_so(state):
     assert sale["es_venta"] and "ingresos" in sale["es_venta_nota"] and "es_venta" not in call_tool("rupe_get_publication", {"publicacion_id": "821"})
     total = json.dumps(call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"}))
     assert "-500" not in total
+
+
+def test_the_last_hours_of_the_year_are_still_of_it(state):
+    _, year = coverage_with(state, read="2027-01-01T01:00:00Z", llamados=[("2026-01-01", "2026-12-30")])
+    assert year["estado"] == "en curso" and core.local_day("2027-01-01T03:00:00Z") == "2027-01-01"
+
+
+def test_an_agency_whose_outcomes_have_no_date(state):
+    outcome(state, "783", "2025-06-01", buyer="Intendencia de Ensayo")
+    state.execute("update compras set fecha = null where id = '783'")
+    state.commit()
+    each = call_tool("rupe_buyer_awards", {"buyer": "intendencia"})["coverage"]["ultimo_resultado_por_comprador"]
+    assert {"inciso": "Intendencia de Ensayo", "ultimo_resultado": None, "en_periodo_completo": False} in each

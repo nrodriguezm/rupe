@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from calendar import monthrange
 
+from rupe.tools.core import local_day
+
 
 def build(conn) -> int:
     """Replace the table. A month that has not begun when the collector last read a list has no row."""
@@ -23,7 +25,7 @@ def build(conn) -> int:
     done = 0
     for year in sorted({year for year, _ in found}):
         for month in (f"{m:02d}" for m in range(1, 13)):
-            if (year, month) not in found and f"{year}-{month}" > read[:7]:
+            if (year, month) not in found and f"{year}-{month}" > local_day(read)[:7]:
                 continue
             calls, outcomes, cut = found.get((year, month), (0, 0, 0))
             first, last = f"{year}-{month}-01", f"{year}-{month}-{monthrange(year, int(month))[1]}"

@@ -1547,6 +1547,11 @@ def gap_phrase(year: int, gaps: list) -> str:
     return f"{year}: sin resultados " + " y ".join(one(*gap) for gap in gaps)
 
 
+def local_day(utc: str) -> str:
+    """The day in Uruguay of a time of the collector: its last three hours are of the next one in UTC."""
+    return (dt.datetime.strptime(utc, "%Y-%m-%dT%H:%M:%SZ") - dt.timedelta(hours=3)).date().isoformat()
+
+
 # What the collector never brings: for the totals of a year without a yearly file, also when the rest of it is complete.
 _NOT_COLLECTED = ["las ampliaciones y renovaciones de contratos", "las correcciones publicadas después de cargar una adjudicación", "las líneas después de la número 100 de una compra"]
 
@@ -1573,7 +1578,7 @@ def _partial_years(conn, present: list[int], files: dict) -> list[dict]:
     runs, out = _runs_read(conn), []
     if not runs:
         return []
-    since, read = min(run[0] for mine in runs.values() for run in mine)[:4], max(run[2] for mine in runs.values() for run in mine)
+    since, read = min(run[0] for mine in runs.values() for run in mine)[:4], local_day(max(run[2] for mine in runs.values() for run in mine))
     for year in [y for y in present if y not in files and str(y) >= since]:
         first, last = f"{year}-01-01", f"{year}-12-31"
         # the calls of before the first run come from an earlier collection
@@ -1582,7 +1587,7 @@ def _partial_years(conn, present: list[int], files: dict) -> list[dict]:
         every = next((min(run[1], last) for run in runs.get("resultados", []) if run[0] <= first <= run[1]), None)
         latest = conn.execute("select max(fecha) from (select fecha from compras where clase = 'resultado' and fecha between ? and ? order by fecha desc limit 1)", (first, last)).fetchone()[0]          # by its index
         said = f"llamados hasta el {_day(with_call)}" if with_call else "sin la lista de llamados"
-        if every == last and with_call == last:
+        if every == last and with_call == last and calls[0][0] <= first:
             state, phrase = "completo", f"{year} completo según las listas del sitio, sin ampliaciones y con las primeras 100 líneas de cada compra"
         else:
             state = "en curso" if str(year) >= read[:4] else "en carga"
@@ -1626,14 +1631,14 @@ def _coverage(conn, buyer: tuple[str, list] | None = None, dates: tuple = (None,
     partial = [y for y in present if y not in files]
     every = _partial_years(conn, partial, files)
     # until when nothing is missing: a later outcome is one of some
-    until = max([f"{y}-12-31" for y in files] + [p["resultados_hasta"] for p in every if p["resultados_hasta"]], default=None)
+    until = max([f"{y}-12-31" for y, gaps in files.items() if not gaps] + [p["resultados_hasta"] for p in every if p["resultados_hasta"]], default=None)
     out["resultados_completos_hasta"] = until
     if last and until and last > until:
         out["ultimo_resultado_nota"] = (f"El último resultado cargado{' de este comprador' if buyer else ''} es del {_day(last)} de {last[:4]}, pero los resultados están completos solo hasta el {_day(until)} de {until[:4]}: "
                                         "después hay algunos, y puede haber otros sin cargar")
     notes = ["frase: the years in one sentence, gaps included: copy it as it is"] if out["frase"] else []
     if buyer and len(each := _rows(conn, f"select inciso, max(fecha) as ultimo_resultado from compras where clase = 'resultado' and {buyer[0]} group by inciso_norm order by count(*) desc limit 20", buyer[1])) > 1:
-        out["ultimo_resultado_por_comprador"] = [row | {"en_periodo_completo": bool(until) and row["ultimo_resultado"] <= until} for row in each]
+        out["ultimo_resultado_por_comprador"] = [row | {"en_periodo_completo": bool(until and row["ultimo_resultado"]) and row["ultimo_resultado"] <= until} for row in each]
         notes.append("the words of buyer are in the names of several agencies, all of them in this result: ultimo_resultado_del_comprador is the latest of all. For one agency take its date from "
                      "ultimo_resultado_por_comprador, and ask again with its whole name")
     if gaps := {y: g for y, g in files.items() if g}:

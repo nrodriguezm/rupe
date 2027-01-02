@@ -578,6 +578,20 @@ def test_a_day_with_pages_left_is_not_covered(setup, site, database, tmp_path):
     assert recoleccion.update(database, tmp_path / "collector.db") == {"llamados": ["2026-04-18", "2026-04-19"]}
 
 
+def test_a_day_read_before_it_ended_is_whole_only_after_its_last_pages(setup, site, database, tmp_path):
+    """Its first reading was finished, and the second, with the pages of the evening in the queue, counted as whole."""
+    today = NOW.astimezone(feed.LOCAL).date()
+    shown = today.strftime("%d/%m/%Y")
+    args = ("--steps", "new", "--from", today.isoformat(), "--to", today.isoformat())
+    site.days[today.isoformat()] = rss(("900060", f"{shown} 08:00", f"{shown} 08:00"))
+    site.pages["/consultas/detalle/id/900060"] = site.pages["/consultas/detalle/id/900061"] = call_page(f"{shown} 08:00hs")
+    assert setup(*args) == 0 and recoleccion.update(database, tmp_path / "collector.db") == {}
+    setup.moment["now"] = NOW + timedelta(days=1)
+    site.days[today.isoformat()] = rss(("900060", f"{shown} 08:00", f"{shown} 08:00"), ("900061", f"{shown} 22:00", f"{shown} 22:00"))
+    assert setup(*args, "--max-requests", "2") == 5 and recoleccion.update(database, tmp_path / "collector.db") == {}
+    assert setup(*args) == 0 and recoleccion.update(database, tmp_path / "collector.db") == {"llamados": [today.isoformat()] * 2}
+
+
 def test_status(setup, site, tmp_path, capsys):
     now = datetime.now(UTC)
     setup.moment["now"] = now
