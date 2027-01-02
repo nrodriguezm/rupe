@@ -1,7 +1,7 @@
 """`rupe publish`: the copy of the database that the HTTP server serves.
 
 It is made from a snapshot, without the internal tables (documentos_personales, raw_files, raw_items, pipeline_runs),
-with every C.I. number removed from the free text, and packed again, so that no deleted page is left in the file. A query
+with every C.I. number removed from the free text, without the RUT of any possible natural person, and packed again, so that no deleted page is left in the file. A query
 cannot get out of it what it does not hold. Run it after each load; the file is replaced in one step.
 """
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import sqlite3
 import time
 from pathlib import Path
@@ -25,27 +26,99 @@ _KEPT = frozenset("""id publicacion_id relacionada_id original_id release_id rut
 
 # Addresses of documents: a number is masked when it is a known one, also if that breaks the address.
 _ADDRESSES = frozenset({"url", "documento_url"})
-# Names of suppliers: no publication ids there, so a bare number of 6 or 7 digits that is a known C.I. is one.
+# Names of suppliers: no publication ids there, so a bare number of 6 or 7 digits that is a known C.I. is one. `adjuntos.nombre` is the end of an address.
 _NAMES = frozenset({"nombre", "nombre_norm", "proveedor_nombre", "denominacion", "denominacion_norm"})
+_FILE_NAMES = frozenset({("adjuntos", "nombre")})
 
 
 def _quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _redact(conn, known: frozenset) -> int:
-    """Mask the C.I. numbers of every text column. Returns how many values changed."""
+_RUT_IN_TEXT = re.compile(r"(?<!\d)\d(?:[ ./_-]?\d){10,11}(?!\d)")           # 11 digits: one that lost its leading zero
+_PIECES = re.compile(r"[^\W_]+")
+_FIVE_DIGITS = re.compile(r"(?:\d\D*){5}")
+
+
+def _plain(number: str) -> str:
+    return re.sub(r"[\W_]", "", number).upper()
+
+
+def _mask_documents(text: str, others: frozenset) -> str:
+    """Mask the numbers of `others`, whole or in up to four pieces with one sign or some spaces between them: 'AB123456', 'AB 123456', 'pasaporte_AB_123456.pdf'."""
+    if not others or not _FIVE_DIGITS.search(text):
+        return text
+    pieces, out, end, i = [m.span() for m in _PIECES.finditer(text)], [], 0, 0
+    while i < len(pieces):
+        joined, last = "", None
+        for j in range(i, min(i + 4, len(pieces))):
+            gap = text[pieces[j - 1][1]:pieces[j][0]] if j > i else " "
+            if len(gap) != 1 and not (gap.isspace() and len(gap) < 4):
+                break
+            joined += text[slice(*pieces[j])].upper()
+            if joined in others:
+                last = j
+        if last is None:
+            i += 1
+        else:
+            out += [text[end:pieces[i][0]], privacy.MASK]
+            end, i = pieces[last][1], last + 1
+    return "".join(out) + text[end:]
+
+
+def _other_documents(conn) -> frozenset:
+    """Passports, foreign identity cards and the like, which `known_ci_digits` leaves out: with letters, or of more than 8 digits. Shorter than 6 characters, or
+    with fewer than 5 digits, they cannot be told from any other word. A number that is also the RUT of an organisation stays."""
+    found = {_plain(n) for (n,) in conn.execute("select numero from documentos_personales union select doc from proveedores "
+                                                "where tipo_doc = 'RUT' and rut is null and posible_persona_fisica = 1")}
+    ruts = {r for (r,) in conn.execute("select rut from proveedores where posible_persona_fisica = 0 and rut is not null "
+                                       "union select rut from rupe_registro where posible_persona_fisica = 0 and rut is not null")}
+    return frozenset(n for n in found if len(n) >= 6 and sum(c.isdigit() for c in n) >= 5 and (not n.isdigit() or len(n) > 8)) - ruts
+
+
+def _hide_ruts(conn) -> tuple[frozenset, dict]:
+    """Take the RUT of every possible natural person out of the columns that hold one, and the locality of their row of the register. Returns those RUTs,
+    for the texts, and how many rows changed."""
+    hidden = frozenset(r for (r,) in conn.execute("select rut from proveedores where posible_persona_fisica = 1 and rut is not null "
+                                                  "union select rut from rupe_registro where posible_persona_fisica = 1 and rut is not null"))
+    conn.create_function("rupe_is_hidden", 1, lambda v: v in hidden, deterministic=True)
+    conn.create_function("rupe_random_id", 0, lambda: f"oculto-{secrets.token_hex(8)}")       # not in the order of the RUTs
+    rows = {
+        # also one that the source calls a RUT and has another length: `rut` is null and `doc` has it
+        "proveedores": "update proveedores set rut = null, doc = 'oculto-' || id where rupe_is_hidden(rut) or posible_persona_fisica = 1 and tipo_doc = 'RUT'",
+        "rupe_registro": "update rupe_registro set rut = null, identificacion = rupe_random_id() where rupe_is_hidden(rut)",
+        **{t: f"update {t} set proveedor_rut = null where rupe_is_hidden(proveedor_rut)" for t in ("adjudicaciones", "ocds_adjudicaciones")}}
+    changed = {table: conn.execute(statement).rowcount for table, statement in rows.items()}
+    conn.execute("update rupe_registro set localidad = null where posible_persona_fisica = 1")
+    return hidden, changed
+
+
+def _redact(conn, known: frozenset, hidden: frozenset = frozenset(), others: frozenset = frozenset()) -> int:
+    """Mask the C.I. numbers, the hidden RUTs and the other personal documents of every text column. Returns how many values changed."""
+    def rut(m):
+        digits = re.sub(r"\D", "", m[0])
+        return privacy.MASK if digits in hidden or len(digits) == 11 and "0" + digits in hidden else m[0]
+
+    def ruts(text):
+        return _mask_documents(_RUT_IN_TEXT.sub(rut, text), others)
+
     for name, mask in (("rupe_mask", privacy.mask_text), ("rupe_mask_name", privacy.mask_name), ("rupe_mask_address", privacy.mask_address)):
-        conn.create_function(name, 1, lambda v, mask=mask: mask(v, known) if isinstance(v, str) else v, deterministic=True)
-    conn.create_function("rupe_is_known", 1, lambda v: re.sub(r"\D", "", v or "") in known, deterministic=True)
+        conn.create_function(name, 1, lambda v, mask=mask: mask(ruts(v), known) if isinstance(v, str) else v, deterministic=True)
+    def of_a_person(doc):
+        """The number, or one inside it: the Argentine CUIT of a person (20, 23, 24 or 27) is the identity number between two others."""
+        digits = re.sub(r"\D", "", doc := doc or "")
+        return (digits in known or any(digits[i:i + 8] in known for i in range(len(digits) - 7)) or bool(re.fullmatch(r"2[0347]\d{9}", digits))
+                or _plain(doc) in others or privacy.mask_address(ruts(doc), known) != doc)
+
+    conn.create_function("rupe_is_known", 1, of_a_person, deterministic=True)
     # An id of a supplier that is also the number of a person: hidden, and the row stays (the ids must remain different)
-    changed = conn.execute("update proveedores set doc = 'oculto-' || id where tipo_doc <> 'RUT' and rupe_is_known(doc)").rowcount
+    changed = conn.execute("update proveedores set doc = 'oculto-' || id where (tipo_doc <> 'RUT' or rut is null) and doc not like 'oculto-%' and rupe_is_known(doc)").rowcount
     for table in sorted(core.PUBLIC_TABLES):
         for _, column, kind, *_ in conn.execute(f"pragma table_info({_quoted(table)})").fetchall():
             if column in _KEPT or kind.lower() != "text":
                 continue
             c = _quoted(column)
-            mask = "rupe_mask_address" if column in _ADDRESSES else "rupe_mask_name" if column in _NAMES else "rupe_mask"
+            mask = "rupe_mask_address" if column in _ADDRESSES or (table, column) in _FILE_NAMES else "rupe_mask_name" if column in _NAMES else "rupe_mask"
             verb = "update or replace" if table == "proveedor_nombres" else "update"          # two spellings of a name may become one
             changed += conn.execute(f"{verb} {_quoted(table)} set {c} = {mask}({c}) where {c} glob '*[0-9]*' and {mask}({c}) <> {c}").rowcount
     return changed
@@ -82,9 +155,11 @@ def publish(source: Path, target: Path) -> dict:
         conn.execute("pragma journal_mode = off")
         conn.execute("pragma foreign_keys = off")
         conn.execute("pragma temp_store = file")
+        others = _other_documents(conn)
         for table in core.INTERNAL_TABLES:
             conn.execute(f"drop table if exists {table}")
-        masked = _redact(conn, known)
+        hidden, hidden_rows = _hide_ruts(conn)
+        masked = _redact(conn, known, hidden, others)
         conn.execute("update publicaciones set raw_path = ''")        # a path of this machine
         for table in core.PUBLIC_FTS:
             _rebuild_index(conn, table)
@@ -105,7 +180,7 @@ def publish(source: Path, target: Path) -> dict:
         for leftover in staging.iterdir():
             leftover.unlink()
         staging.rmdir()
-    return {"file": str(target), "bytes": target.stat().st_size, "masked_values": masked}
+    return {"file": str(target), "bytes": target.stat().st_size, "masked_values": masked, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows}
 
 
 def _cmd(args) -> int:

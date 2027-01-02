@@ -354,8 +354,9 @@ def test_a_file_that_lacks_weeks_is_not_a_complete_year(database, tmp_path):
     assert rows(database, "select anio, huecos from ocds_archivos order by 1") == [(2022, None), (2023, '[["2023-09-26", "2023-11-05"]]')]
     coverage = call_tool("rupe_supplier_awards", {"rut": "219999990016"})["coverage"]
     assert coverage["anios_completos"] == [2022]
-    assert coverage["anios_con_huecos"] == [{"anio": 2023, "sin_resultados": [["2023-09-26", "2023-11-05"]]}]
-    assert "2023-09-26 to 2023-11-05" in coverage["aviso"] and "2024, 2026: partial" in coverage["aviso"]
+    assert coverage["anios_con_huecos"] == [{"anio": 2023, "sin_resultados": [["2023-09-26", "2023-11-05"]],
+                                             "frase": "2023: sin resultados del 26 de setiembre al 5 de noviembre"}]
+    assert coverage["anios_con_huecos"][0]["frase"] in coverage["aviso"] and "2024, 2026: partial" in coverage["aviso"]
     # a file made before the end of its year
     bulk.load(database, make_zip(tmp_path / "ocds-2022.zip", [a | {"ocid": a["ocid"] + "2022"} for a in daily(2022, (11, 12))], year=2022))
     suppliers.build(database)

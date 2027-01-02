@@ -47,6 +47,10 @@ def test_possible_natural_person():
     assert posible_persona_fisica("CI", "CUALQUIERA SA") == 1
     for name in ("FERRETERIA INVENTADA S A", "FERRETERIA INVENTADA S.R.L.", "COOPERATIVA DE PRUEBA", "ACME"):
         assert posible_persona_fisica("RUT", name) == 0
+    # a word that is a surname too, or a digit, proves nothing
+    for name in ("CAMARA INEXISTENTE JUANA", "PEREZ IGLESIA JUANA", "BANCO PEREZ JUANA", "PEREZ INEXISTENTE JUAN URUGUAY", "CIA PEREZ JUANA", "SA INEXISTENTE JUANA",
+                 "PEREZ INEXISTENTE JUANA 2", "PEREZ INEXISTENTE R0SARI0"):
+        assert posible_persona_fisica("RUT", name) == 1, name
 
 
 def test_award_page():

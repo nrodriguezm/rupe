@@ -9,7 +9,10 @@
   "coverage_caveat: the answer must say what dates the data covers or that something is not covered. evidence: false means the data has nothing and the answer must say so.",
   "vars: a query that picks a live example; its columns fill {placeholders} in the question and :named parameters in the SQL.",
   "sources: cases with two need both servers. recipe_resoluciones is the query for the other one (tool sql_query there). join: that query runs first, and the JSON list of its join.column is the parameter join.param of recipe.",
-  "max_calls: tool calls that a good answer needs at most, both servers together (the budget of the bot is about 16 for each message)."
+  "The gap of 2023 is '2023: sin resultados del 10 al 31 de octubre'. The cases whose question names no year, and the one of a year without data, forbid any looser wording of it.",
+  "required_if: [{pattern, ids}]: publications that must be cited only when the answer matches the pattern (a regular expression, ignoring case).",
+  "forbidden_counts: {sql, why}: run at eval time like the recipe; none of the numbers it returns may be in the answer. It leaves out by itself the numbers that are also right for another row. No grader in this repo reads it: who grades by hand runs it too.",
+  "max_calls: tool calls that a good answer needs at most, both servers together (the budget of the bot is about 16 for each message). Report an overrun on its own, as cost: it never makes a correct answer incorrect or partly correct."
  ],
  "cases": [
   {
@@ -55,10 +58,20 @@
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), must be among 'las mayores' it names.",
+   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), go together: i454454 is required only when the answer says that it lists 'las mayores'.",
    "required_ids": [
-    "i412209",
-    "i454454"
+    "i412209"
+   ],
+   "required_if": [
+    {
+     "pattern": "\\bl[ao]s \\**(?:\\w+\\** ){0,2}\\**(?:mayores|m[áa]s (?:grandes|importantes))|de mayor monto",
+     "ids": [
+      "i454454"
+     ]
+    }
+   ],
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -80,7 +93,10 @@
     "octubre"
    ],
    "coverage_caveat": true,
-   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum."
+   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum.",
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+   ]
   },
   {
    "id": "04-ose-2024",
@@ -168,7 +184,11 @@
     "ANCAP|Combustible",
     "Defensa"
    ],
-   "notes": "By agency (inciso_norm), not by unit, and no row skipped: the ministry of defence, sixth, is the one that a ranking by unit loses."
+   "notes": "By agency (inciso_norm), not by unit, and no row skipped: the ministry of defence, sixth, is the one that a ranking by unit loses. The count of each row is the one of the same filters as its total: see forbidden_counts.",
+   "forbidden_counts": {
+    "sql": "with t as (select inciso_norm, count(distinct publicacion_id) as todas, count(distinct case when es_venta = 0 and monto_dudoso = 0 then publicacion_id end) as compras, sum(case when es_venta = 0 and monto_dudoso = 0 then monto_sin_impuestos end) as total from v_adjudicaciones where anio = 2025 and moneda = 'USD' group by inciso_norm having compras > 0 order by total desc limit 10) select todas from t where todas <> compras and todas not in (select compras from t)",
+    "why": "The count over every line, sales and flagged ones included, beside the total that leaves them out."
+   }
   },
   {
    "id": "08-2026-contra-2025",
@@ -208,7 +228,10 @@
     "sql": "select publicacion_id, fecha, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE CANELONES' and anio = 2021"
    },
    "evidence": false,
-   "coverage_caveat": true
+   "coverage_caveat": true,
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+   ]
   },
   {
    "id": "10-desiertas-imm",
@@ -297,7 +320,10 @@
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted."
+   "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted.",
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+   ]
   },
   {
    "id": "14-una-compra",
@@ -317,7 +343,11 @@
    ],
    "must_contain": [
     "[Pp][Aa][Ll][Ll][Aa][Dd][Ii][Uu][Mm]"
-   ]
+   ],
+   "must_not_contain": [
+    "(?:^|[.,;:](?!\\d)|\\n)(?:(?!\\b(?:no|ni|si|tampoco|imposible|haya|hubiera|fuera|fuese)\\b|\\bsin (?:saber|poder|que)\\b)(?:[^.,;:\\n]|[.,](?=\\d)))*(?:[úu]nic[oa]s? (?:oferente|participante|proponente|oferta\\b)|(?:un solo|una sola) (?:oferente|participante|proponente|oferta\\b)|(?:oferente|participante|proponente|oferta) [úu]nic[oa])"
+   ],
+   "notes": "The bidders are unknown for this purchase: rupe_get_publication says so in oferentes_conocidos and oferentes_nota. Saying that it cannot be known whether there was only one is right."
   },
   {
    "id": "15-oferentes",
@@ -430,7 +460,10 @@
    "recipe": {
     "sql": "select r.rut, r.denominacion, r.estado, (select count(*) from v_adjudicaciones a where a.rut = r.rut) as lineas_adjudicadas from rupe_registro r where r.rut = :rut"
    },
-   "coverage_caveat": true
+   "coverage_caveat": true,
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+   ]
   },
   {
    "id": "21-cruce-empresa-completa",
@@ -486,6 +519,9 @@
       }
      }
     }
+   ],
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -550,6 +586,9 @@
    "citable_sql": "select id as publicacion_id, numero, objeto, source_url from compras where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and numero like 'P107450/%'",
    "required_ids": [
     "i390794"
+   ],
+   "must_not_contain": [
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
@@ -576,12 +615,15 @@
     "column": "actor_rut"
    },
    "must_contain": [
-    "[Pp][Oo][Ss][Ss][Aa][Mm][Aa][Ii]"
+    "[Pp][Oo][Ss][Ss][Aa][Mm][Aa][Ii]",
+    "montelecnor",
+    "sarlux"
    ],
    "max_calls": 8,
-   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right, a numbered place in the list is not; neither is one for '(personas físicas)'.",
+   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right, a numbered place in the list is not; neither is one for '(personas físicas)'. Three of the ten sell to the IMM (POSSAMAI, MONTELECNOR, SARLUX, on 2027-01-01): all three must be named.",
    "must_not_contain": [
-    "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}(?:personas? f[ií]sicas?|asociaci[óo]n uruguaya de f[úu]tbol|federaci[óo]n uruguaya de b[áa]s[qk]u?et|\\bAUF\\b|\\bFUBB?\\b)"
+    "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}(?:personas? f[ií]sicas?|asociaci[óo]n uruguaya de f[úu]tbol|federaci[óo]n uruguaya de b[áa]s[qk]u?et|\\bAUF\\b|\\bFUBB?\\b)",
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
    ]
   },
   {
