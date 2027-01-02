@@ -362,6 +362,31 @@ create virtual table if not exists compras_fts using fts5(
   objeto, items, comprador, tokenize = 'unicode61 remove_diacritics 2'
 );
 
+-- The largest purchases of each year and currency, without the state's sales, by the amount without implausible lines (rupe/jobs/mayores.py).
+create table if not exists mayores_compras (
+  anio                    integer not null,
+  moneda                  text,
+  puesto                  integer not null,     -- 1 to 10, by year and currency
+  publicacion_id          text not null,
+  fecha                   text,
+  total_sin_impuestos     real not null,        -- without the implausible lines
+  inciso                  text,
+  inciso_norm             text,
+  unidad_ejecutora        text,
+  numero                  text,
+  que                     text,                 -- the object, or the main item
+  rubro_principal         text,                 -- the item with most of the money
+  rubro_principal_pct     real,
+  proveedores             integer not null,     -- how many; their names are not here
+  lineas_dudosas          integer not null,     -- implausible lines, left out of the total
+  monto_lineas_dudosas    real,
+  aviso_lineas_repetidas  text,
+  empates                 integer not null,     -- other purchases of that year with exactly the same amount
+  empate_con              text,                 -- their ids, with commas; also those after the tenth place
+  source_url              text not null
+);
+create index if not exists mayores_compras_anio on mayores_compras(anio, moneda, puesto);
+
 create table if not exists pipeline_runs (
   id           integer primary key,
   job_name     text not null,

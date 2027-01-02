@@ -19,7 +19,7 @@ _COLUMNS = ("PAIS_PROV", "IDENTIFICACION_PROV", "DENOMINACION_SOCIAL_PROV", "DOM
 
 def build(conn) -> dict:
     """Recompute names, counts and dates of every supplier, from the pages and the official files. Same input, same result."""
-    from rupe.jobs import unify
+    from rupe.jobs import mayores, unify
 
     sources = unify.build(conn)
     conn.execute("delete from proveedor_nombres")
@@ -68,6 +68,8 @@ def build(conn) -> dict:
                          then exists (select 1 from rupe_registro r where r.rut = proveedores.rut) end""")
     conn.commit()
     conn.execute("analyze")
+    conn.commit()
+    mayores.build(conn)
     conn.commit()
     row = conn.execute("select count(*), count(distinct rut), sum(rut_valido = 0), sum(posible_persona_fisica), sum(en_rupe) from proveedores").fetchone()
     return {"compras": sources, "proveedores": row[0], "ruts": row[1], "rut_invalidos": row[2], "posibles_personas": row[3], "ruts_en_rupe": row[4], "orphans_removed": orphans,

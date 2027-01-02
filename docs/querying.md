@@ -18,10 +18,12 @@ One file, `rupe.db` (SQLite, WAL, FTS5), and seven read-only tools (`rupe/tools/
 | `rupe_find_supplier` | `text`, `limit` | suppliers by RUT or by words of any name seen |
 | `rupe_supplier_awards` | `rut` / `proveedor_id` / `name`, dates, `buyer`, `limit` | totals per year and currency, `publicaciones_distintas` (each purchase once), buyers, latest awards (`awards_returned` of `awards_total`) and the five `largest` of each currency whatever the limit; a row of `totals` with `lineas_dudosas` also has `publicaciones_sin_dudosas` and `total_sin_impuestos_sin_dudosas`; `sin_adjudicaciones` for a supplier of the register that won nothing |
 | `rupe_buyer_awards` | `buyer`, dates, `limit` | totals, `publicaciones_distintas`, top suppliers per currency (individuals grouped; `suppliers_total_by_currency`), largest awards (`largest_awards_total`; by currency in `largest`); `awards_returned` of `awards_total`, as in the tool above, count the list `largest_awards`; `awards_total_por_moneda` and `awards_total_nota` say what it adds up |
-| `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total, the amounts without taxes of each purchase (`total_sin_impuestos_por_moneda`), the parts of the total over every match (`total_por_estado`; `total_por_comprador`, the first 12 of `compradores_total` agencies with their units) and a ranked list |
+| `rupe_search_publications` | `query`, `buyer`, `clase`, `estado`, dates, `limit` | exact total, the amounts without taxes of each purchase (`total_sin_impuestos_por_moneda`), the parts of the total over every match (`total_por_estado`; `total_por_comprador`, the first 12 of `compradores_total` agencies with their units), the five `largest` awards of each currency over every match (empty, with the reason in `note`, for more than 60,000 awards) and a list by relevance |
 | `rupe_get_publication` | `publicacion_id`, `max_items` | everything about one publication; `suppliers` has the amount and the flag of each one; `related_totals` (with taxes) and `extensions_totals` (without) count and add its extensions; `oferentes_conocidos: false` with `oferentes_nota` when the source lists the winners and almost no other bidder (ids with `i`, and the yearly files) |
 
-`buyer` takes words of the agency or unit name, or an acronym (`rupe/tools/buyers.py`: UTE, OSE, ASSE, IMM, `IM Canelones` ...); `buyer_read_as` says which buyer an acronym meant.
+`buyer` takes words of the agency or unit name, or an acronym (`rupe/tools/buyers.py`: UTE, OSE, ASSE, IMM, `IM Canelones` ...); `buyer_read_as` says which buyer a name or an acronym meant, and `buyer_scope`, in one sentence, whose the figures are.
+An intendencia is that body alone: the Junta Departamental, which the source files under the same `inciso`, is left out of every count and amount and given apart in `buyer_otras_unidades` with the same filters
+(`[]`: nothing; null: no time). The same for a unit whose whole name begins that of another. In SQL, `inciso_norm = 'INTENDENCIA DE ...'` alone takes both, and the note says it.
 Words of four letters or less must be whole words. A buyer that matches nothing is the error `not_found`, with `buyer_suggestions` (names that are alike; empty when there is none), in the three tools that have the argument.
 
 Failures come back as `{"error": {"type", "message", "hint"}}`, never as an exception.
@@ -30,13 +32,15 @@ A list that does not hold every row says it in `note` ("awards is CUT: 30 of 44"
 to look for the name; `proveedores_por_publicacion`, when a query by purchase shows one supplier and some purchase has several; and a note when `monto_dudoso = 0` keeps it from seeing the flagged lines.
 Also: `ruts_omitidos`, how many RUTs were taken out of rows where they stood beside the name of another supplier (`max(proveedor), max(rut)` takes each from its own row: a natural person's name came out beside a company's RUT);
 `ruts_de_la_consulta`, how many RUTs the query names, and how many of them have rows, have none or are in no table; `otras_monedas`, when a query keeps one currency: the purchases in the others with the same filters, and the largest of each; `sin_comprador`, the purchases of the result whose `inciso` is null; and
+`totales_por_publicacion`, when the rows are by supplier: each purchase added up and numbered by amount; `puestos` and `personas_fisicas`, when one row of a ranking of suppliers is the natural persons together: the places
+without it; `mayores_compras_por_anio`, beside a total by year of the whole state: its three largest purchases of each year; `aviso_empates`, when equal purchases beyond the rows could not be looked for; and
 `rubro_principal_por_publicacion`, when the query shows one description, or the list, for a purchase of several items and no `objeto`.
 `rubro_principal`, with its share `rubro_principal_pct`, is the item with most of the money of a purchase, implausible lines apart; the tools give it in every list of purchases. A row whose `inciso` is null has `comprador_nota`.
 
 Sentences and numbers made to be copied: `aviso_lista` when a list is cut ("Hay 58 compras en total (49 en pesos, 18 en dólares; 9 compras están en las dos monedas); esta lista no es completa."), also in each row of
 `totals_all_years` for its currency, and never with the number of rows returned, because the answer may show fewer; `aviso_proveedores`, from the `frase` of each currency in `proveedores_por_moneda`, with the count and the total of companies and of natural persons apart;
 `cita` in every row of a purchase, its id, date and link in one text (`enlaces` in a SQL result: the link of the publications whose row has none, or that the query names; `enlaces_empate` beside `empate_con`); `puesto`, the place of a row in its currency,
-in `top_suppliers_by_currency`, `largest` and `largest_awards`; `empate_con`, the purchases of exactly the same amount (`empates` in a SQL result ordered by amount); `lineas_dudosas_por_anio`, the flagged lines of each year over all the
+in `top_suppliers_by_currency`, `largest` and `largest_awards`; `empate_con`, the purchases of exactly the same amount (`empates` in a SQL result ordered by amount), over all the purchases and not only those returned; `lineas_dudosas_por_anio`, the flagged lines of each year over all the
 currencies, in the tools of awards and beside a SQL result by year; `aviso_lineas_repetidas` (`avisos_por_publicacion` in SQL) beside `i410825`, the purchase whose lines are half repeated; and the coverage in one sentence, gaps
 included: `coverage.frase` in the tools, `cobertura` in a SQL result, with the years that the query takes in.
 
@@ -56,6 +60,8 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
   only `adjudicada`, `sin_adjudicacion`; calls are `llamado` or `llamado_cancelado`. For all awards: `estado like 'adjudicada%'`. `articulos` says what was bought when there is no
   `objeto`. `original_id`: this is an extension of that publication. `publicacion_id` is `id` under the name it has in the other tables. Full text: `compras_fts`.
 - `v_adjudicaciones`: one row per award line, joined with its publication and supplier. `monto_sin_impuestos` in every line; `monto_con_impuestos` only from the pages.
+- `mayores_compras`: the ten largest purchases of each year and currency of the whole state, by the amount without implausible lines and without sales, with their equals (`empate_con`). No supplier is in it. Made by `rupe suppliers`
+  and again by `rupe publish` (`rupe/jobs/mayores.py`, 4 s): the query server has no space to rank every line.
 - `v_proveedor_anual`, `v_comprador_anual`, `v_comprador_proveedor`, `v_publicaciones_estado`, `v_cobertura_rupe`, `v_cobertura_fuentes`.
 - `v_lineas`: every line as published, also those of void or rejected outcomes and short lists, which `v_adjudicaciones` leaves out.
 - `proveedores`: one row per document. `rut` is filled only for RUTs. `nombre` is the register's when the RUT is in it (`en_rupe = 1`), else
