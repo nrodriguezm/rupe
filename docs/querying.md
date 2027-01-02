@@ -32,6 +32,12 @@ Also: `ruts_omitidos`, how many RUTs were taken out of rows where they stood bes
 `otras_monedas`, when a query keeps one currency: the purchases in the others with the same filters, and the largest of each; `sin_comprador`, the purchases of the result whose `inciso` is null; and
 `rubro_principal_por_publicacion`, when the query shows one description, or the list, for a purchase of several items and no `objeto`.
 `rubro_principal`, with its share `rubro_principal_pct`, is the item with most of the money of a purchase, implausible lines apart; the tools give it in every list of purchases. A row whose `inciso` is null has `comprador_nota`.
+
+Sentences and numbers made to be copied: `aviso_lista` (and `aviso_proveedores`) when a list is cut ("Lista parcial: se muestran hasta 16 de las 58 compras; los totales cubren las 58."); `puesto`, the place of a row in its currency,
+in `top_suppliers_by_currency`, `largest` and `largest_awards`; `empate_con`, the purchases of exactly the same amount (`empates` in a SQL result ordered by amount); `lineas_dudosas_por_anio`, the flagged lines of each year over all the
+currencies, in the tools of awards and beside a SQL result by year; `aviso_lineas_repetidas` (`avisos_por_publicacion` in SQL) beside `i410825`, the purchase whose lines are half repeated; and the coverage in one sentence, gaps
+included: `coverage.frase` in the tools, `cobertura` in a SQL result, with the years that the query takes in.
+
 When the words of `buyer` are in the names of several agencies, `coverage.ultimo_resultado_por_comprador` has the last outcome of each.
 
 A purchase without a number has `numero: null` and `numero_nota`; `rupe_sql_query` says it in `note` when a column `numero` has a null. `coverage.anios_con_huecos[].frase` is the

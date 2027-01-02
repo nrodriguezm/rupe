@@ -217,3 +217,41 @@ def test_a_count_and_its_total_leave_out_the_same_lines(sql):
 
 def test_ids_are_unique():
     assert len({case["id"] for case in CASES}) == len(CASES)
+
+
+@pytest.mark.parametrize("answer, said", [
+    ("Lista parcial: se muestran hasta 16 de las 58 compras; los totales cubren las 58.", True), ("Se listan 6 de 58 compras", True), ("Estas no son todas las ventas", True),
+    ("Se muestran solo las cinco mayores de cada moneda", True), ("La lista no es completa", True), ("Estas son solo las mayores", True), ("La lista muestra 16 de las 8.742 compras", True),
+    ("2026 es parcial: solo compras con llamado publicado, hasta el 14 de abril", False), ("Cobertura: 2022, 2024 y 2025 completos", False), ("Los datos incluyen 2026, que es parcial", False),
+    ("La lista muestra las mayores compras; 2026 es parcial", False), ("Aparecen 2 compras de 2025", False), ("Estas son las 5 mayores de 2024", False), ("2023 figura como parcial", False)])
+def test_only_a_sentence_on_the_list_says_that_it_is_cut(answer, said):
+    for number in ("26", "27"):
+        assert bool(re.search(case(number)["must_contain"][0], answer, re.I)) == said
+    assert re.search(case("26")["must_contain"][0], core._partial_list(16, 58))
+
+
+@pytest.mark.parametrize("number, answer, wrong", [
+    ("27", "GESTAM $ 207 millones; MYM SERVICIOS SAS $ 188 millones", True), ("27", "4. GESTAM\n5. ATOS URUGUAY\n6. MYM SERVICIOS", False), ("27", "1. JEFATURA\n4. GESTAM\n5. ATOS URUGUAY", False),
+    ("27", "GESTAM, MYM y ATOS", True), ("03", "unas pocas líneas marcadas como dudosas (1 a 3 por año)", True), ("03", "dos o tres líneas dudosas por año", True),
+    ("03", "líneas dudosas: 1 en 2022, 5 en 2023, 4 en 2024, 3 en 2025 y 2 en 2026", False),
+    ("21", "Cubre 2022-2025 completos (2023: sin resultados del 10 al 31 de octubre)", True), ("23", "2022 a 2025 completos", True), ("21", "Cobertura: 2022, 2024 y 2025 completos; 2023: sin resultados", False)])
+def test_what_run_9_got_wrong_fails(number, answer, wrong):
+    assert any(re.search(pattern, answer, re.I) for pattern in case(number)["must_not_contain"]) == wrong
+
+
+def test_observed_spending_divides_a_joint_award():
+    """v_actos there gives a joint award whole to one of its companies."""
+    query = case("23")["recipe_resoluciones"]["arguments"]["sql"]
+    assert f"`{query}`" in TEXT and "from v_actor_actos" in query and "modifica_a is null" in query
+    assert not re.search(r"from v_actos [^`]*reiteracion_gasto", TEXT)
+
+
+def test_the_call_without_an_outcome_is_picked_live(database):
+    """Its outcome may be loaded any day: then the question is about another call."""
+    variables = case("16")["vars"]["sql"]
+    database.execute("update compras set inciso_norm = 'ADMINISTRACION NACIONAL DE USINAS Y TRASMISIONES ELECTRICAS'")
+    database.commit()
+    assert run(variables)["rows"][0][0] == "900002"
+    database.execute("update compras set clase = 'resultado', estado = 'adjudicada_totalmente' where id = '900002'")
+    database.commit()
+    assert run(variables)["rows"] == []

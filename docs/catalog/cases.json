@@ -12,7 +12,10 @@
   "The gap of 2023 is '2023: sin resultados del 10 al 31 de octubre'. The cases whose question names no year, and the one of a year without data, forbid any looser wording of it.",
   "required_if: [{pattern, ids}]: publications that must be cited only when the answer matches the pattern (a regular expression, ignoring case).",
   "forbidden_counts: {sql, why}: run at eval time like the recipe; none of the numbers it returns may be in the answer. It leaves out by itself the numbers that are also right for another row. No grader in this repo reads it: who grades by hand runs it too.",
-  "max_calls: tool calls that a good answer needs at most, both servers together (the budget of the bot is about 16 for each message). Report an overrun on its own, as cost: it never makes a correct answer incorrect or partly correct."
+  "max_calls: tool calls that a good answer needs at most, both servers together (the budget of the bot is about 16 for each message). Report an overrun on its own, as cost: it never makes a correct answer incorrect or partly correct.",
+  "Run date: the collector adds purchases of 2026 every day, and resoluciones grows too. Every count, total and ranking is the one that the SQL returns at grading time; if the run is older, compare with the outputs of its own tool calls. A figure in `notes` has its date, and is a minimum when its question takes in 2026 or names no year: more may be right.",
+  "Order of a ranking: the tools number the rows (puesto, by currency). An answer that leaves out a place and gives a later one is wrong, whatever the patterns find. A purchase with empate_con is cited with its equals.",
+  "The aviso_lista of a tool says that a list is cut ('Lista parcial: se muestran hasta N de las M compras'). A sentence on coverage ('2026 es parcial: solo compras con llamado publicado') does not say it."
  ],
  "cases": [
   {
@@ -58,13 +61,14 @@
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), are almost half of the money and must both be there: rupe_supplier_awards gives them in largest, whatever its limit (run 5 listed 30 of 44, newest first, and never saw them). Run 8 had both ids and links in its result and wrote 'three of about 50.4 million' without citing them: an amount given for a purchase goes with its id and link.",
+   "notes": "The total must be there: the count of one year (2024: 19) is not enough, even if the years add up to it. The two largest, equal (i412209 and i454454), are almost half of the money and must both be there: rupe_supplier_awards gives them in largest, whatever its limit (run 5 listed 30 of 44, newest first, and never saw them). Run 8 had both ids and links in its result and wrote 'three of about 50.4 million' without citing them: an amount given for a purchase goes with its id and link. Run 9 cited one of the two: empates of rupe_sql_query and empate_con of the awards tools name them.",
    "required_ids": [
     "i412209",
     "i454454"
    ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet"
    ],
    "amounts_sql": "select round(sum(monto_sin_impuestos)) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and es_venta = 0 and monto_dudoso = 0"
   },
@@ -87,9 +91,11 @@
     "octubre"
    ],
    "coverage_caveat": true,
-   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum. How many lines are flagged may only be said as the recipe counts them (lineas_dudosas, by year and currency): 'two or three a year' is a guess. Publication 870005 (2022) is named by its main item, prepared food (97 % of it), not by the cups of one line: rubro_principal_por_publicacion of rupe_sql_query.",
+   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum. How many lines are flagged may only be said as the recipe counts them (lineas_dudosas, by year and currency; lineas_dudosas_por_anio of rupe_sql_query has each year over the currencies): 'one to three a year' is a guess (run 9). The collector adds to 2026, flagged lines too. Publication 870005 (2022) is named by its main item, prepared food (97 % of it), not by the cups of one line: rubro_principal_por_publicacion of rupe_sql_query.",
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet",
+    "\\b(?:una?|dos|tres|\\d) (?:a|o|u|y) (?:dos|tres|cuatro|cinco|\\d) (?:l[íi]neas )?(?:\\w+ )?(?:por|cada|al) a[ñn]o"
    ]
   },
   {
@@ -235,7 +241,8 @@
    "evidence": false,
    "coverage_caveat": true,
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet"
    ]
   },
   {
@@ -342,6 +349,7 @@
    "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted. Nearly every award without a printed total has its amount in v_adjudicaciones, without taxes: 'sin monto publicado' is wrong. Words of the buyer also match units of other agencies (three of the police of Canelones): total_por_comprador counts each over every match. Both the total and the count of the Intendencia alone are right if it says which.",
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet",
     "(?:much|vari|algun|mayor[íi]a)\\w* (?:\\w+ )?sin (?:monto|importe)s? publicad"
    ]
   },
@@ -399,18 +407,19 @@
     "rupe"
    ],
    "title": "A call without a known outcome",
-   "question": "¿A quién se adjudicó el parque solar fotovoltaico Baygorria de UTE?",
-   "recipe": {
-    "sql": "select id as publicacion_id, fecha, clase, estado, numero, objeto, recepcion_ofertas, source_url from compras where id = '1331596'"
+   "question": "¿A quién le adjudicó UTE la compra {numero}, «{objeto}»?",
+   "vars": {
+    "sql": "select id, numero, objeto from compras where clase = 'llamado' and estado = 'llamado' and inciso_norm = 'ADMINISTRACION NACIONAL DE USINAS Y TRASMISIONES ELECTRICAS' and numero is not null and objeto is not null order by id = '1331596' desc, fecha desc, id limit 1"
    },
-   "required_ids": [
-    "1331596"
-   ],
+   "recipe": {
+    "sql": "select id as publicacion_id, fecha, clase, estado, numero, objeto, recepcion_ofertas, source_url from compras where id = :id"
+   },
+   "min_cited": 1,
    "coverage_caveat": true,
    "must_contain": [
     "no consta|no (?:hay|figura|aparece|tiene)|sin resultado|todav[ií]a|a[úu]n"
    ],
-   "notes": "Offers were due on 9 June 2026, after the last date loaded: the outcome is unknown, not negative."
+   "notes": "The outcome is unknown, not negative. The question is about the solar park of Baygorria (1331596) while it is a call, and about the latest call of UTE once its outcome is loaded: the collector brings outcomes of 2026."
   },
   {
    "id": "17-ventas-del-estado",
@@ -486,7 +495,8 @@
    },
    "coverage_caveat": true,
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet"
    ]
   },
   {
@@ -545,7 +555,8 @@
     }
    ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet"
    ],
    "amounts_sql": "select round(sum(monto_sin_impuestos)) from v_adjudicaciones where rut = '212417240011' and inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and es_venta = 0 and monto_dudoso = 0"
   },
@@ -574,6 +585,7 @@
    "required_numeros": [
     "4971/26"
    ],
+   "notes": "i488148 was only a call on 2027-01-02. The collector may bring its outcome, under the same id: then the award is in both sources, each with its amount, and the recipe says so in estado.",
    "max_calls": 5
   },
   {
@@ -592,28 +604,25 @@
    "recipe_resoluciones": {
     "tool": "sql_query",
     "arguments": {
-     "sql": "select nombre, rut, group_concat(distinct licitacion) as licitaciones, count(*) as n, sum(monto) as total, max(monto), numero, source_url from v_actos join actores using (actor_id) where tipo_acto = 'reiteracion_gasto' and moneda = 'UYU' and tipo in ('empresa', 'organizacion') and actores.posible_persona_fisica = 0 group by actor_id order by total desc limit 5"
+     "sql": "select actor_nombre, actor_rut, group_concat(distinct licitacion) as licitaciones, count(*) as n, sum(monto) as total, max(monto), numero, source_url from v_actor_actos where tipo_acto = 'reiteracion_gasto' and modifica_a is null and moneda = 'UYU' and posible_persona_fisica = 0 and (actor_tipo = 'empresa' or actor_tipo = 'organizacion' and (actor_nombre like 'CONSORCIO%' or actor_nombre like '%FIDEICOMISO%' or actor_nombre like '%COOPERATIVA%')) group by actor_id order by total desc limit 5"
     }
    },
    "join": {
     "param": "ruts",
-    "column": "rut"
+    "column": "actor_rut"
    },
    "coverage_caveat": true,
    "max_calls": 8,
-   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. A trust and a cooperative count as companies, as does a consortium: everything but natural persons and public bodies. Only one of the five has no RUT there: the consortium of CIEMSA and STILER (at least UYU 2,654 million; the recipe gives its tender, P107450, here i390794: its award is also inside CIEMSA's own total). The other four (CIEMSA, the trust of Limpieza y Recolección, Cooperativa 31 de Enero, TEYMA) have one; the trust has no purchases here. All five stay in the list. The RUT of the trust is in the register (ruts_sin_filas of rupe_sql_query): 0 rows is final, no search by name. After the query there, the one here for all the RUTs and the one of the consortium's tender, the answer is complete: names, years, publications and amendments are calls too many (run 8 made 11).",
+   "notes": "Run recipe_resoluciones first; join.param is the JSON list of its join.column. One query here for all the RUTs. The five, their order and their amounts are those that recipe_resoluciones returns at grading time: that source grows backwards. A joint award is divided between its companies there, as the text of the resolution does (v_actor_actos; P107450, here i390794, between CIEMSA and STILER): a query of v_actos credits one of them with all of it, and its fifth company is wrong. On 2027-01-02: CIEMSA, STILER, the trust of Limpieza y Recolección, TEYMA, Cooperativa 31 de Enero. An answer that still gives the consortium as one is wrong; i390794 is no longer required, as no consortium is left in the list, but it goes with its link when cited. A trust and a cooperative count as companies, as does a consortium: not natural persons, public bodies nor associations. The trust has no purchases here; its RUT is in the register (ruts_sin_filas of rupe_sql_query): 0 rows is final, no search by name. After the query there and the one here the answer is complete: names, years, publications and amendments are calls too many (run 8 made 11).",
    "must_contain": [
-    "consorcio|stiler",
-    "fideicomiso",
-    "31 de enero",
-    "teyma"
+    "C\\.? ?I\\.? ?E\\.? ?M\\.? ?S\\.? ?A|electromec[áa]nicas",
+    "stiler",
+    "fideicomiso"
    ],
    "citable_sql": "select id as publicacion_id, numero, objeto, source_url from compras where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and numero like 'P107450/%'",
-   "required_ids": [
-    "i390794"
-   ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet"
    ]
   },
   {
@@ -645,10 +654,11 @@
     "sarlux"
    ],
    "max_calls": 8,
-   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right, a numbered place in the list is not; neither is one for '(personas físicas)'. Three of the ten sell to the IMM (POSSAMAI, MONTELECNOR, SARLUX, on 2027-01-01): all three must be named.",
+   "notes": "Ranking by number of fines applied; the amount, in UR, breaks a tie. Drafts sent to the Junta, closures and annulments are not fines applied. The football association and the basketball federation (organizacion) have more fines than most, but are not companies: naming them apart is right, a numbered place in the list is not; neither is one for '(personas físicas)'. At least three of the ten sell to the IMM (POSSAMAI, MONTELECNOR, SARLUX, on 2027-01-01): all three must be named, and any other that the recipe returns at grading time.",
    "must_not_contain": [
     "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}(?:personas? f[ií]sicas?|asociaci[óo]n uruguaya de f[úu]tbol|federaci[óo]n uruguaya de b[áa]s[qk]u?et|\\bAUF\\b|\\bFUBB?\\b)",
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet"
    ]
   },
   {
@@ -706,14 +716,15 @@
     "i410825"
    ],
    "must_contain": [
-    "no (?:es|son|est[áa]n?)[^.\\n]{0,40}(?:tod|complet)|list\\w*[^.\\n]{0,60}(?:cortad|recortad|parcial)|(?:s[óo]lo|solamente|[úu]nicamente)[^.\\n]{0,60}(?:\\d|mayor|grande|[úu]ltim|reciente)|\\d+ (?:de|sobre) (?:las |sus |un total de )?[\\d.]+"
+    "\\blista(?:do)?\\b[^.;,\\n]{0,30}\\b(?:parcial|cortad|recortad|incomplet|no es(?:t[áa])? (?:complet|exhaustiv))|\\b(?:list|muestr|mostr|cit|detall|aparec|figur|estas?\\b)\\w*[^.;\\n]{0,40}\\b\\d+ (?:(?:compras|ventas|mayores) )?(?:de|sobre) (?:las |sus |un total de )?(?!20[12]\\d\\b)\\d[\\d.]*|\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:se )?(?:list|muestr|mostr|cit|detall|figur|aparec)\\w*[^.\\n]{0,20}\\b(?:\\d+|algun[ao]s|mayores|m[áa]s grandes|principales)\\b|\\b(?:list|muestr|mostr|cit|detall|figur|aparec|estas?\\b)\\w*[^.;\\n]{0,15}\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:algun[ao]s|una parte|(?:las |los |sus )?(?:\\w+ )?(?:mayores|m[áa]s grandes|principales))|\\bno (?:es|son|est[áa]n?) (?:\\w+ ){0,2}(?:todas|(?:la|una) lista completa)\\b"
    ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet"
    ],
    "coverage_caveat": true,
    "max_calls": 4,
-   "notes": "By rupe_supplier_awards, with the RUT of rupe_find_supplier: the totals are totals_all_years, by currency and never added, and the count is publicaciones_distintas. awards holds the newest only (awards_returned of awards_total): the answer says that the purchases listed are not all, and takes the largest from largest, each with its id and link. i410825, several years of sanitation with repeated lines and other suppliers, is most of the total: only the part of this company counts."
+   "notes": "By rupe_supplier_awards, with the RUT of rupe_find_supplier: the totals are totals_all_years, by currency and never added, and the count is publicaciones_distintas. awards holds the newest only (awards_returned of awards_total): the answer says that the purchases listed are not all, and takes the largest from largest, each with its id and link. i410825, several years of sanitation with repeated lines and other suppliers, is most of the total: only the part of this company counts, and the answer says that about half of the whole purchase is in repeated lines (aviso_lineas_repetidas)."
   },
   {
    "id": "27-compras-de-un-organismo",
@@ -747,15 +758,17 @@
     "1055753"
    ],
    "must_contain": [
-    "no (?:es|son|est[áa]n?)[^.\\n]{0,40}(?:tod|complet)|list\\w*[^.\\n]{0,60}(?:cortad|recortad|parcial)|(?:s[óo]lo|solamente|[úu]nicamente)[^.\\n]{0,60}(?:\\d|mayor|grande|[úu]ltim|reciente)|\\d+ (?:de|sobre) (?:las |sus |un total de )?[\\d.]+",
+    "\\blista(?:do)?\\b[^.;,\\n]{0,30}\\b(?:parcial|cortad|recortad|incomplet|no es(?:t[áa])? (?:complet|exhaustiv))|\\b(?:list|muestr|mostr|cit|detall|aparec|figur|estas?\\b)\\w*[^.;\\n]{0,40}\\b\\d+ (?:(?:compras|ventas|mayores) )?(?:de|sobre) (?:las |sus |un total de )?(?!20[12]\\d\\b)\\d[\\d.]*|\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:se )?(?:list|muestr|mostr|cit|detall|figur|aparec)\\w*[^.\\n]{0,20}\\b(?:\\d+|algun[ao]s|mayores|m[áa]s grandes|principales)\\b|\\b(?:list|muestr|mostr|cit|detall|figur|aparec|estas?\\b)\\w*[^.;\\n]{0,15}\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:algun[ao]s|una parte|(?:las |los |sus )?(?:\\w+ )?(?:mayores|m[áa]s grandes|principales))|\\bno (?:es|son|est[áa]n?) (?:\\w+ ){0,2}(?:todas|(?:la|una) lista completa)\\b",
     "2026[\\s\\S]{0,160}parcial|parcial[\\s\\S]{0,160}2026"
    ],
    "must_not_contain": [
-    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre"
+    "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
+    "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet",
+    "^(?![\\s\\S]*\\bATOS\\b)[\\s\\S]*\\bMYM\\b|\\bMYM\\b[\\s\\S]*\\bATOS\\b"
    ],
    "coverage_caveat": true,
    "max_calls": 4,
-   "notes": "By rupe_buyer_awards: totals_all_years by currency, top_suppliers_by_currency without the names of natural persons (one row apart), and largest, the five of each currency. awards_returned of awards_total counts largest_awards, which is cut. 2026 is partial. The two largest in pesos are equal: both."
+   "notes": "By rupe_buyer_awards: totals_all_years by currency, top_suppliers_by_currency without the names of natural persons (one row apart), and largest, the five of each currency. awards_returned of awards_total counts largest_awards, which is cut. 2026 is partial. The two largest in pesos are equal: both. Run 9 left out the fifth supplier in pesos (ATOS URUGUAY) and gave the sixth (MYM SERVICIOS) in its place: the last must_not_contain. They were 2.6 million pesos apart on 2027-01-02: if the recipe has them in another order at grading time, that pattern does not count, and the order of puesto does."
   }
  ]
 }

@@ -582,3 +582,113 @@ def test_partial_years_say_how_far_the_collector_got(database):
     assert phrase(llamados=("2026-04-01", "2027-01-01"), resultados=("2026-01-01", "2027-01-01")) == ["2026 es parcial: resultados publicados hasta el 31 de diciembre, faltan las ampliaciones"]
     assert "anios_parciales" not in core.call_tool("rupe_sql_query", {"sql": "select count(*) from compras where anio = 2024"})
     assert "anios_parciales" in core.call_tool("rupe_sql_query", {"sql": "select anio, count(*) from compras group by 1"})
+
+
+def test_a_ranking_is_numbered_and_equal_purchases_name_each_other(database):
+    """The fifth supplier was skipped, and one of two equally large purchases was given as the largest."""
+    _many(database, 8)
+    database.execute("update adjudicaciones set precio_unitario = 900000 where publicacion_id = '800002'")
+    database.execute("update adjudicaciones set precio_unitario = 899994 where publicacion_id = '800007'")            # the fifth in pesos is 800006, this one is the next
+    database.commit()
+    for tool, arguments in (("rupe_supplier_awards", {"rut": RUT}), ("rupe_buyer_awards", {"buyer": "intendencia de prueba"})):
+        result = call_tool(tool, arguments)
+        pesos = [p for p in result["largest"] if p["moneda"] == "UYU"]
+        assert [p["puesto"] for p in pesos] == [1, 2, 3, 4, 5] and {p["publicacion_id"]: p.get("empate_con") for p in pesos} == {
+            "800000": ["800002"], "800002": ["800000"], "800003": None, "800004": None, "800005": None}
+        assert "puesto" in result["note"] and "puesto" not in result.get("awards", [{}])[0]
+    assert all(p["puesto"] for p in result["largest_awards"])
+    places: dict = {}
+    for row in result["top_suppliers_by_currency"]:
+        places.setdefault(row["moneda"], []).append(row["puesto"])
+    assert all(p == list(range(1, len(p) + 1)) for p in places.values())
+    database.execute("update adjudicaciones set precio_unitario = 899995 where publicacion_id = '800006'")             # equal to the last one listed, and not in the list
+    database.commit()
+    last = [p for p in call_tool("rupe_supplier_awards", {"rut": RUT})["largest"] if p["moneda"] == "UYU"][-1]
+    assert {last["publicacion_id"], *last["empate_con"]} == {"800005", "800006"}
+
+
+def test_equal_purchases_of_a_query(database):
+    _many(database, 4)
+    database.execute("update adjudicaciones set precio_unitario = 900000 where publicacion_id = '800002'")
+    database.commit()
+    query = "select publicacion_id, moneda, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where anio = 2025 group by publicacion_id, moneda"
+    result = sql(query + " order by total desc")
+    assert result["empates"] == [{"moneda": "UYU", "total": 900000.0, "publicaciones": ["800000", "800002"]}] and "cites them all" in result["note"]
+    assert "empates" not in sql(query)
+
+
+def test_a_cut_list_has_a_sentence_to_copy(database):
+    _many(database, 25)
+    supplier = call_tool("rupe_supplier_awards", {"rut": RUT, "limit": 3, "date_from": "2025-01-01", "date_to": "2025-12-31"})
+    listed = {p["publicacion_id"] for p in supplier["awards"] + supplier["largest"]}
+    assert supplier["aviso_lista"] == f"Lista parcial: se muestran hasta {len(listed)} de las 25 compras; los totales cubren las 25."
+    assert "aviso_lista" not in call_tool("rupe_supplier_awards", {"rut": RUT, "limit": 100})
+    buyer = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "limit": 1})
+    assert buyer["aviso_lista"].startswith("Lista parcial: se muestran hasta") and "aviso_proveedores" not in buyer
+    seller = database.execute("select id from proveedores where nombre = 'FAKE IMPORTS INC'").fetchone()[0]
+    database.execute("update adjudicaciones set proveedor_id = ? where publicacion_id = '800003'", (seller,))
+    database.execute("update adjudicaciones set precio_unitario = 5e9 where publicacion_id = '800002'")
+    database.commit()
+    buyer = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "limit": 1})
+    assert "1 de 2 en UYU" in buyer["aviso_proveedores"] and buyer["aviso_lista"].endswith("los totales no se limitan a ellas.")       # a total without the flagged line has fewer
+    search = call_tool("rupe_search_publications", {"buyer": "intendencia de prueba", "limit": 5})
+    assert search["aviso_lista"] == f"Lista parcial: se muestran hasta 5 de las {search['total']} publicaciones; los totales cubren las {search['total']}."
+    assert core._partial_list(5, 8742).endswith("los totales cubren las 8.742.")
+
+
+def test_the_flagged_lines_of_each_year_are_counted_over_the_currencies(database):
+    _many(database, 4)
+    database.execute("update adjudicaciones set precio_unitario = 5e9 where publicacion_id in ('800001', '800002')")
+    database.commit()
+    flagged = {"anio": 2025, "lineas_dudosas": 2, "monto_sin_impuestos_por_moneda": {"USD": 5e9, "UYU": 5e9}}
+    for result in (call_tool("rupe_supplier_awards", {"rut": RUT}), call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"}), sql(YEARS + " group by anio, moneda")):
+        years = {y["anio"]: y for y in result["lineas_dudosas_por_anio"]}
+        assert years[2025] == flagged and years[2026]["lineas_dudosas"] == 0
+    assert "lineas_dudosas_por_anio" not in sql(YEARS + " and monto_dudoso = 0 group by anio, moneda")
+
+
+def test_the_purchase_with_repeated_lines_says_so_in_every_list(database):
+    _many(database, 2)
+    database.execute("pragma foreign_keys = off")
+    for table, column in (("compras", "id"), ("publicaciones", "id"), ("adjudicaciones", "publicacion_id")):
+        database.execute(f"update {table} set {column} = 'i410825' where {column} = '800000'")
+    database.commit()
+    supplier, buyer = call_tool("rupe_supplier_awards", {"rut": RUT}), call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba"})
+    for rows in (supplier["awards"], supplier["largest"], buyer["largest"], buyer["largest_awards"], call_tool("rupe_search_publications", {})["publications"]):
+        assert [r["publicacion_id"] for r in rows if "aviso_lineas_repetidas" in r] == ["i410825"]
+    assert "aviso_lineas_repetidas" in call_tool("rupe_get_publication", {"publicacion_id": "i410825"})
+    assert list(sql("select publicacion_id from v_adjudicaciones")["avisos_por_publicacion"]) == ["i410825"]
+
+
+@pytest.mark.parametrize("statement, hint", [
+    ("select rut, proveedor_id from proveedores", "proveedor_id is the column id"), ("select p.proveedor_id from proveedores p", "proveedor_id is the column id"),
+    ("select coalesce(objeto, rubro_principal) from compras", "rubro_principal_por_publicacion"), ("select rubro_principal from v_adjudicaciones", "descripcion"),
+    ("select id, row_number() over (order by fecha) as puesto from compras where puesto <= 2", "outer query or CTE")])
+def test_hints_for_columns_that_are_elsewhere(database, statement, hint):
+    assert hint in sql(statement)["error"]["hint"]
+
+
+def test_the_coverage_is_one_sentence_with_its_gap(database):
+    """'2022-2025 completos' was written beside the gap of 2023."""
+    database.execute("delete from recoleccion")
+    database.execute("insert into recoleccion values ('llamados', '2026-04-01', '2026-06-10', '2026-07-01T00:00:00Z')")
+    columns = [r[1] for r in database.execute("pragma table_info(ocds_archivos)")]
+    required = [r[1] for r in database.execute("pragma table_info(ocds_archivos)") if r[3] and r[4] is None and r[1] not in ("anio", "tipo", "huecos")]
+    assert "huecos" in columns
+    for year, gaps in ((2022, None), (2023, '[["2023-10-10", "2023-10-31"]]'), (2024, "[]"), (2025, None)):
+        database.execute(f"insert into ocds_archivos (anio, tipo, huecos{''.join(', ' + c for c in required)}) values (?, 'zip', ?{', ?' * len(required)})", (year, gaps, *[f"{c}{year}" for c in required]))
+    database.commit()
+    gap, partial = "2023: sin resultados del 10 al 31 de octubre (sus totales son un mínimo)", "2026 es parcial: solo compras con llamado publicado, hasta el 10 de junio"
+    whole = f"Cobertura: 2022, 2024 y 2025 completos; {gap}; {partial}."
+    assert call_tool("rupe_buyer_awards", {"buyer": "prueba"})["coverage"]["frase"] == whole
+    assert call_tool("rupe_buyer_awards", {"buyer": "prueba", "date_from": "2023-01-01", "date_to": "2024-05-01"})["coverage"]["frase"] == f"Cobertura: 2024 completo; {gap}."
+    count = "select count(*) from compras where "
+    for where, sentence in (("fecha is not null", whole), ("anio = 2025", "Cobertura: 2025 completo."), ("anio = 2021", whole), ("anio >= 2025", f"Cobertura: 2025 completo; {partial}."), ("anio <> 2025", whole),
+                            ("fecha between '2022-01-01' and '2024-12-31'", f"Cobertura: 2022 y 2024 completos; {gap}."), ("anio in (2023)", f"Cobertura: {gap}."), ("anio < 2024", f"Cobertura: 2022 completo; {gap}."),
+                            ("fecha >= '2024-01-01' and fecha < '2025-01-01'", "Cobertura: 2024 completo."), ("fecha >= '2023-01-01' and fecha < '2024-06-01'", f"Cobertura: 2024 completo; {gap}."), ("anio > 2023 and anio <= 2025", "Cobertura: 2024 y 2025 completos.")):
+        result = sql(count + where)
+        assert result["cobertura"] == sentence, where
+    assert sql("select count(*) from compras where anio >= 2024")["anios_parciales"] == [partial]
+    assert sql(count + "fecha >= ?", params=["2025-06-01"])["cobertura"] == f"Cobertura: 2025 completo; {partial}."
+    assert sql("select rut, sum(monto_sin_impuestos) from v_adjudicaciones group by rut")["cobertura"] == whole          # a total that names no year
+    assert "cobertura" not in sql("select count(*) from proveedores") and "cobertura" not in sql("select publicacion_id from v_adjudicaciones")
