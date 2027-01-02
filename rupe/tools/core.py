@@ -51,7 +51,7 @@ SCHEMA_CACHE_SECONDS = 60
 INTERNAL_TABLES = frozenset({"documentos_personales", "raw_files", "raw_items", "pipeline_runs", "archivos"})
 PUBLIC_TABLES = frozenset("""
     publicaciones proveedores proveedor_nombres adjudicaciones items_llamado participantes relaciones adjuntos rupe_registro rupe_archivos
-    ocds_archivos ocds_llamados ocds_items_llamado ocds_resultados ocds_adjudicaciones ocds_compradores compras
+    ocds_archivos ocds_llamados ocds_items_llamado ocds_resultados ocds_adjudicaciones ocds_compradores compras recoleccion
 """.split())
 PUBLIC_VIEWS = frozenset("""
     v_lineas v_adjudicaciones v_proveedor_anual v_comprador_anual v_comprador_proveedor v_cobertura_rupe v_cobertura_fuentes v_publicaciones_estado
@@ -658,6 +658,9 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             "query_ms": round((time.perf_counter() - started) * 1000, 1),
         }
         notes = []
+        if re.search(r"\banio\b|\bfecha", sql, re.I) and (years := _phrases_of_partial_years(conn, sql, params)):
+            result["anios_parciales"] = years
+            notes.append("anios_parciales: what the data has of these years, which have no yearly file yet. If the answer touches one, copy its phrase")
         if more:
             notes.append(f"only the first {max_rows} rows are returned and more exist: aggregate, or raise max_rows")
         if "numero" in result["columns"] and any(row[result["columns"].index("numero")] is None for row in rows):
@@ -723,6 +726,18 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
 
 
 # ---------------------------------------------------------------- helpers
+
+def _phrases_of_partial_years(conn, sql: str, params) -> list[str]:
+    """The phrases of the years without a yearly file, unless the query is only about others."""
+    try:
+        present = [r[0] for r in conn.execute("select distinct anio from compras where clase = 'resultado' and anio is not null order by 1")]
+        files = {r[0]: [] for r in conn.execute("select distinct anio from ocds_archivos where tipo = 'zip'")}
+        found = _partial_years(conn, present, files)
+    except sqlite3.Error:
+        return []
+    named = set(re.findall(r"\b20\d\d\b", re.sub(r"'[^']*/20\d\d'", " ", f"{sql} {params or ''}")))
+    return [p["frase"] for p in found if not named or str(p["anio"]) in named]
+
 
 def _iso(value, name: str) -> str | None:
     if value in (None, ""):
@@ -963,6 +978,33 @@ def gap_phrase(year: int, gaps: list) -> str:
     return f"{year}: sin resultados " + " y ".join(one(*gap) for gap in gaps)
 
 
+def _partial_years(conn, present: list[int], files: dict) -> list[dict]:
+    """Years without a yearly file, as far as the collector read them: a phrase for each, to be copied. Empty when it never ran."""
+    try:
+        read = {r[0]: (r[1], r[2]) for r in conn.execute("select lista, desde, hasta from recoleccion")}
+    except sqlite3.OperationalError:           # a copy made before that table existed
+        return []
+    calls, outcomes, out = read.get("llamados"), read.get("resultados"), []
+    for year in [y for y in present if y not in files and calls and calls[0][:4] <= str(y) <= calls[1][:4]]:
+        first, last = f"{year}-01-01", f"{year}-12-31"
+        with_call = min(calls[1], last)
+        every = min(outcomes[1], last) if outcomes and outcomes[0] <= first <= outcomes[1] else None
+        # the list of outcomes has those with a call too
+        if every and every >= min(calls[1], last):
+            phrase = f"{year} es parcial: resultados publicados hasta el {_day(every)}, faltan las ampliaciones"
+        elif every:
+            phrase = f"{year} es parcial: todos los resultados hasta el {_day(every)} (sin ampliaciones); después, solo compras con llamado publicado, hasta el {_day(with_call)}"
+        else:
+            phrase = f"{year} es parcial: solo compras con llamado publicado, hasta el {_day(with_call)}"
+        out.append({"anio": year, "llamados_hasta": with_call, "resultados_hasta": every, "frase": phrase})
+    return out
+
+
+def _day(iso: str) -> str:
+    _, month, day = map(int, iso.split("-"))
+    return f"{day} de {_MESES[month - 1]}"
+
+
 def _coverage(conn, buyer: tuple[str, list] | None = None) -> dict:
     """Dates covered, and which years are partial. `buyer`: a condition on compras, for the date of its own last outcome."""
     # the files bring a few calls of years before the first one, which cover nothing
@@ -982,6 +1024,16 @@ def _coverage(conn, buyer: tuple[str, list] | None = None) -> dict:
         notes.append("; ".join(f'"{gap_phrase(y, g)}"' for y, g in gaps.items())
                      + " (ARCE's file lacks them): copy that phrase as it is, without other words for the dates. The totals of that year are a minimum: say so")
     if partial := [y for y in present if y not in files]:
+        every = [p for p in _partial_years(conn, partial, files)]
+        if every:
+            out["anios_parciales"] = every
+            notes.append("; ".join(f'"{p["frase"]}"' for p in every) + ": copy that phrase as it is")
+        whole = {p["anio"] for p in every if p["resultados_hasta"]}
+        partial = [y for y in partial if y not in whole]
+        if whole:
+            notes.append(f"{', '.join(map(str, sorted(whole)))}: read from the site's own list of outcomes, and ARCE's yearly file is not out yet. Extensions are missing (a tenth of the outcomes or less). "
+                         "Do not compare with other years")
+    if partial:
         notes.append(f"{', '.join(map(str, partial))}: partial. Only the purchases that had a published call: direct purchases without a call, and extensions, "
                      "are missing. In the complete years those are three of every four outcomes and most of the money. Outcomes end before calls: "
                      + (f"the last one {'of this buyer ' if buyer else ''}is of {last}" if last else "this buyer has none here") + ". Do not compare with other years, not even the same months, and say that they are partial")
@@ -998,7 +1050,8 @@ _NOTES = [
     "Use compras (one row per publication) and v_adjudicaciones (one row per award line) for every question. They put two sources together: the pages of "
     "the site ('pagina') and ARCE's yearly open-data files ('archivo'), each publication once. Never add the tables of one source (publicaciones, "
     "adjudicaciones) to those of the other (ocds_*): most publications of the pages are in both.",
-    "Coverage: coverage.anios_completos are the years with a whole yearly file; those in coverage.anios_con_huecos have a file that lacks some days: copy their frase. Any other "
+    "Coverage: coverage.anios_completos are the years with a whole yearly file; those in coverage.anios_con_huecos have a file that lacks some days: copy their frase. coverage.anios_parciales has "
+    "a frase for each year that the collector is reading: copy it too. Any other "
     "year has only purchases that had a published call; direct purchases without one (three of every four outcomes) and extensions are missing, so its totals are "
     "partial. Years before the first file have a few old calls and no outcome. View v_cobertura_fuentes has the counts.",
     "Money: always group by moneda (UYU, USD, EUR, UR, UI ...). Use monto_sin_impuestos, which every line has. monto_con_impuestos is null for lines of the "

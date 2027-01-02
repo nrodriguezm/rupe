@@ -207,6 +207,14 @@ create table if not exists rupe_archivos (
   cargado_en   text not null default (datetime('now'))
 );
 
+-- How far the collector got, one row per list (rupe/jobs/recoleccion.py). Empty when it never ran.
+create table if not exists recoleccion (
+  lista        text primary key,             -- llamados: purchases with a call, by the day of the call | resultados: every outcome, by its day
+  desde        text not null,
+  hasta        text not null,                -- last day whose publications are all here
+  actualizado  text not null                 -- when that list was last read (UTC)
+);
+
 -- ---------------------------------------------------------------- official yearly files (OCDS), `rupe bulk`
 -- Kept apart from the tables above, which come from the pages of the site. docs/bulk.md compares both.
 create table if not exists ocds_archivos (

@@ -1,4 +1,10 @@
-"""Discovery: the site's RSS of publications for a range of dates."""
+"""Discovery: the site's RSS of publications for a range of dates.
+
+Two lists (measured on the real site on 2027-01-02):
+- CALLS (`ALL`, "Llamados"): purchases that had a published call, by the day of the CALL. The date printed in an entry is that of its
+  outcome once there is one, so it may be months later than the day asked for.
+- OUTCOMES (`ADJ`, "Adjudicaciones"): every outcome published that day, with or without a call, by the day of the outcome. The same as
+  ARCE's yearly files except for the extensions, which are only linked from the page of their purchase."""
 from __future__ import annotations
 
 import html
@@ -28,10 +34,13 @@ class Item:
     modificado: datetime | None      # never earlier than publicado
 
 
-def path(start: datetime, end: datetime) -> str:
-    """Same address the old collector used, '+' and all."""
-    a, b = (quote(t.strftime("%Y-%m-%d+%H:%M:%S"), safe="") for t in (start, end))
-    return f"/consultas/rss/tipo-pub/ALL/tipo-fecha/PUB/orden/ORD_PUB/tipo-orden/DESC/rango-fecha/{a}_{b}"
+CALLS, OUTCOMES = "ALL", "ADJ"
+
+
+def path(start: datetime, end: datetime, lista: str = CALLS) -> str:
+    """The address that the site's own pages link, with a space (%20) in the dates: with a '+' it ignores the range and answers the latest 1,000."""
+    a, b = (quote(t.strftime("%Y-%m-%d %H:%M:%S"), safe="") for t in (start, end))
+    return f"/consultas/rss/tipo-pub/{lista}/tipo-fecha/PUB/orden/ORD_PUB/tipo-orden/DESC/rango-fecha/{a}_{b}"
 
 
 def _stamp(match) -> datetime | None:

@@ -5,10 +5,13 @@ import sqlite3
 from pathlib import Path
 
 _SCHEMA = """
-create table if not exists dias (          -- days whose list of publications was read completely
-  dia       text primary key,
+create table if not exists listas (        -- days whose list of publications was read completely
+  lista     text not null,                 -- ALL (calls, by the day of the call) | ADJ (outcomes, by the day of the outcome)
+  dia       text not null,
   listadas  integer not null,
-  leido_en  text not null
+  leido_en  text not null,
+  completa  integer not null default 0,    -- 1 once the pages that it asked for were fetched; a later reading keeps it
+  primary key (lista, dia)
 );
 create table if not exists paginas (       -- one row per page ever wanted
   tipo        text not null,               -- detalle | items | ampliacion

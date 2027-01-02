@@ -4,12 +4,12 @@
 |---|---|
 | Repo | `~/rupe` (https clone, read-only use; push from the workstation) |
 | Data | `~/rupe-data/rupe.db` |
-| Raw files | `~/.openclaw/workspace/rupe/raw_storage`, mounted read-only, and `~/rupe-data/raw` (the collector's, when it runs) |
+| Raw files | `~/.openclaw/workspace/rupe/raw_storage`, mounted read-only, and `~/rupe-data/raw` (the collector's) |
 | Served copy | `~/rupe-data/public/rupe.db`, made by `rupe publish`: the only file that `rupe-mcp` sees |
 | Register files | `~/rupe-data/rupe-register/` |
 | Yearly files | `~/rupe-data/bulk/` |
 | Export for the sister project | `~/rupe-data/export/ruts.csv` |
-| Collector | service `rupe-collect`, **not started**: [plan.md](plan.md) |
+| Collector | container `rupe-loop`: [below](#the-collector) |
 | Query server | container `rupe-mcp`, `127.0.0.1:8792`, path `/mcp`, bearer token in `~/rupe/deploy/spider1/.env` (mode 600). Published on the internet, with the owner's approval, by a Tailscale Funnel on port 10000 (set up with sudo, outside this repo): the public host name is in `RUPE_MCP_ALLOWED_HOSTS` |
 | Backups | `~/rupe-data/backup/` |
 
@@ -33,6 +33,39 @@ $C up -d rupe-mcp                                # start, or restart after a bui
 **The server answers only from the copy of `rupe publish`.** The copy has no table of personal documents, no table of raw files or runs, no C.I. number in
 its texts, and no RUT of a possible natural person. `rupe publish` prints how many it took out (`hidden_ruts`, `hidden_rut_rows`). The container mounts only that directory, read-only, with 1 GB of memory and no writable disk. A new copy is used from the next query, without a restart.
 Without a copy the server does not start.
+
+## The collector
+
+Container `rupe-loop` (`scripts/collect_loop.sh`), started on 2027-01-02 with the owner's approval. It is the only thing that talks to the procurement site: one request at a time, 5 seconds
+after the end of the last answer. It goes on by itself after a restart of the container or of the machine.
+
+1. The calls published since 2026-04-01, and the pages of those purchases.
+2. Every outcome published since 2026-01-01, with a call or without one.
+3. The calls of 1 January to 31 March 2026, and then the same again once a day: the last 7 days are listed again.
+
+Every 2,000 requests (three hours) it runs `rupe replay`, `rupe export-ruts` and `rupe publish`, so the server shows the new pages without a restart.
+
+```bash
+C="docker compose -f deploy/spider1/docker-compose.yml"
+docker exec rupe-loop rupe collect --status            # what it does, days read, pages left, pages in 24 hours; `healthy`
+tail -f ~/rupe-data/logs/collect.log
+$C --profile loop stop rupe-loop                       # at any moment; nothing is lost
+$C --profile loop up -d rupe-loop                      # start, or restart after a build
+$C run --rm rupe-job rupe collect                      # the plan: requests and hours left. This container has no network
+RUPE_OUTCOMES_FROM= $C --profile loop up -d rupe-loop  # only purchases with a call (put it in .env to keep it)
+```
+
+State: `~/rupe-data/collector.db` (days read, queue, last request of each page), `logs/loop.state`, `logs/collect.log`. Pages: `~/rupe-data/raw/detail/yyyy/mm/dd/`, never deleted; it stops
+at 20 GB (`--max-gb`).
+
+**When it is unhealthy.** `loop.state` starting with `stopped` means that it gave up: three blocks in a row, a refusal (robots.txt, disk) or eight failures in a row. It stays so over restarts,
+without a request, until somebody reads `logs/collect.log` and removes `~/rupe-data/logs/loop.stopped`. After a block do not remove it before asking the owner, and never raise the rate or change the
+User-Agent. Do not run `rupe collect --start` by hand beside it (a lock refuses it).
+
+Stop it before `rupe bulk`, `rupe suppliers` or any job that writes the database. When the yearly file of 2026 is loaded it replaces nothing of the pages: `unify.py` joins them, and `RUPE_OUTCOMES_FROM`
+can move to 2027-01-01.
+
+## Other notes
 
 The job container has no network. The container listens on loopback only: nothing but the funnel makes it public, and `docker compose stop rupe-mcp` takes it off (the address
 then answers 502).

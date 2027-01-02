@@ -13,8 +13,8 @@ they say the same: 99.99 % of the supplier sets and of the amounts, once two exp
 - **Files:** all outcomes, suppliers and lines. Needed for any total, ranking or "who sells to whom".
 - **Pages:** object, procedure, number, kind of outcome, totals with taxes, losing bidders, links between a contract and its extensions, and
   adjustments published after the file was made. Keep them; do not fetch those of closed years again.
-- **Collector:** only for the current year, until its file comes out. Its list of publications is the address the old collector used, so it
-  will probably miss the purchases without a call too (not checked: nothing was requested from that site). 2026 totals stay partial until the 2026 file is loaded.
+- **Collector:** only for the current year, until its file comes out. The site has a second list, of outcomes, that includes the purchases without a call ([plan.md](plan.md)); extensions
+  are not in it, so 2026 totals stay partial until the 2026 file is loaded.
 
 ## The files
 

@@ -19,7 +19,7 @@ from rupe.collector import client as client_module
 from rupe.collector import feed, state
 from rupe.collector.client import Blocked, LimitReached, PoliteClient, Refused, Trouble
 from rupe.collector.robots import Robots
-from rupe.jobs import collect, replay, suppliers
+from rupe.jobs import collect, recoleccion, replay, suppliers
 
 NOW = datetime(2026, 4, 20, 15, 0, tzinfo=UTC)
 CAPTCHA = b"<html><body>Please solve this CAPTCHA to continue</body></html>"
@@ -38,7 +38,8 @@ class Site:
 
     def __init__(self):
         self.pages = {"/robots.txt": b"User-agent: *\nDisallow: /admin/\n"}
-        self.days: dict[str, bytes] = {}
+        self.days: dict[str, bytes] = {}              # the list of calls
+        self.outcomes: dict[str, bytes] = {}
         self.log: list[str] = []
         self.agents: set[str] = set()
         self.active = self.most = 0
@@ -68,6 +69,8 @@ class Site:
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def answer(self, path):
+        if "/tipo-pub/ADJ/" in path:
+            return self.outcomes.get(re.search(r"rango-fecha/(\d{4}-\d\d-\d\d)", path)[1], rss())
         if "/consultas/rss/" in path:
             return self.days.get(re.search(r"rango-fecha/(\d{4}-\d\d-\d\d)", path)[1], rss())
         found = self.pages.get(path, (404, {}, b"no"))
@@ -113,7 +116,7 @@ def setup(tmp_path, raw, database, site, monkeypatch):
     def run(*argv, **options):
         parser = argparse.ArgumentParser()
         collect.register(parser.add_subparsers())
-        args = parser.parse_args(["collect", "--start", "--from", "2026-04-18", *argv])
+        args = parser.parse_args(["collect", "--start", "--line-pages", "--from", "2026-04-18", *argv])
         args.steps = args.steps.split(",")
         return collect.execute(args, sleep=clock.sleep, clock=lambda: clock.now, **options)
 
@@ -219,7 +222,8 @@ def test_feed():
         with pytest.raises(feed.NotAFeed):
             feed.parse(junk)
     a = datetime(2026, 4, 1, tzinfo=feed.LOCAL)
-    assert unquote(feed.path(a, a + timedelta(days=1, seconds=-1))).endswith("/rango-fecha/2026-04-01+00:00:00_2026-04-01+23:59:59")
+    assert unquote(feed.path(a, a + timedelta(days=1, seconds=-1))).endswith("/tipo-pub/ALL/tipo-fecha/PUB/orden/ORD_PUB/tipo-orden/DESC/rango-fecha/2026-04-01 00:00:00_2026-04-01 23:59:59")
+    assert "/tipo-pub/ADJ/" in feed.path(a, a, feed.OUTCOMES) and "%20" in feed.path(a, a) and "%2B" not in feed.path(a, a)      # with a + the site ignores the range
     old = Path(__file__).parents[1] / "fixtures/rss_sample.xml"
     assert [i.id for i in feed.parse(old.read_bytes())] == ["1324132", "i487659"]
 
@@ -227,7 +231,7 @@ def test_feed():
 # ---------------------------------------------------------------- runs
 
 def test_plan_makes_no_request(setup, site, capsys):
-    assert cli.main(["collect", "--from", "2026-04-18", "--steps", "new,open,lines,extensions"]) == 0
+    assert cli.main(["collect", "--from", "2026-04-18", "--steps", "new,outcomes,open,lines,extensions"]) == 0
     assert '"plan_only": true' in capsys.readouterr().out and site.log == []
 
 
@@ -446,6 +450,15 @@ def test_missing_lines_of_old_captures_and_extensions(setup, site, database, tmp
     assert database.execute("select count(*) from raw_files where publicacion_id = '900077'").fetchone()[0] == 0
 
 
+def test_further_lines_are_not_asked_for_by_default(setup, site, database, tmp_path, monkeypatch):
+    """The site redirects them outside a browser session: five in a row would look like a block."""
+    _many_lines(site)
+    real = collect.execute
+    monkeypatch.setattr(collect, "execute", lambda args, **kw: real(argparse.Namespace(**{**vars(args), "line_pages": False}), **kw))
+    assert setup("--steps", "new") == 0 and not [p for p in site.log if "/items/" in p]
+    assert _captured(database) == (3, 1)
+
+
 def test_block_is_remembered(setup, site, tmp_path, capsys):
     site.days["2026-04-18"] = rss(("900010", "18/04/2026 10:00", "18/04/2026 10:00"), ("900011", "18/04/2026 10:00", "18/04/2026 10:00"))
     site.pages["/consultas/detalle/id/900010"] = CAPTCHA          # a challenge with status 200
@@ -453,12 +466,14 @@ def test_block_is_remembered(setup, site, tmp_path, capsys):
     assert site.details() == ["900010"] and "BLOCKED (1 in a row" in capsys.readouterr().out
     assert not (tmp_path / "collected").exists()
     n = len(site.log)
-    assert setup("--steps", "new") == 4 and len(site.log) == n    # not even robots.txt is requested
+    assert setup("--steps", "new") == 6 and len(site.log) == n    # not even robots.txt is requested
     setup.moment["now"] = NOW + timedelta(hours=3)
     assert setup("--steps", "new") == 3
     setup.moment["now"] = NOW + timedelta(hours=14)
-    assert setup("--steps", "new") == 4                           # the second wait is 12 hours
+    assert setup("--steps", "new") == 6                           # the second wait is 12 hours
     setup.moment["now"] = NOW + timedelta(hours=16)
+    assert setup("--steps", "new") == 7                           # the third in a row: the loop gives up
+    setup.moment["now"] = NOW + timedelta(hours=65)
     site.pages["/consultas/detalle/id/900010"] = call_page()
     site.pages["/consultas/detalle/id/900011"] = call_page()
     assert setup("--steps", "new") == 0
@@ -489,8 +504,8 @@ def test_gone_pages_are_not_asked_twice(setup, site, tmp_path):
 def test_full_list_is_split_and_a_broken_filter_is_noticed(setup, site, monkeypatch, capsys):
     monkeypatch.setattr(feed, "FULL", 3)
     morning, evening = ("900010", "18/04/2026 08:00", "18/04/2026 08:00"), ("900011", "18/04/2026 20:00", "18/04/2026 20:00")
-    answers = {"00:00:00_2026-04-18+23:59:59": rss(morning, evening, ("900012", "18/04/2026 21:00", "18/04/2026 21:00")),
-               "00:00:00_2026-04-18+11:58:59": rss(morning), "11:59:00_2026-04-18+23:59:59": rss(evening, ("900012", "18/04/2026 21:00", "18/04/2026 21:00"))}
+    answers = {"00:00:00_2026-04-18 23:59:59": rss(morning, evening, ("900012", "18/04/2026 21:00", "18/04/2026 21:00")),
+               "00:00:00_2026-04-18 11:58:59": rss(morning), "11:59:00_2026-04-18 23:59:59": rss(evening, ("900012", "18/04/2026 21:00", "18/04/2026 21:00"))}
     normal = site.answer
     monkeypatch.setattr(site, "answer", lambda p: next((v for k, v in answers.items() if k in unquote(p)), None) or normal(p))
     assert setup("--steps", "new", "--to", "2026-04-18") == 0
@@ -528,9 +543,61 @@ def test_only_one_collector(setup, site, tmp_path):
     assert setup("--steps", "new") == 0
 
 
+def test_outcomes_without_a_call(setup, site, database, tmp_path):
+    """The second list has every outcome by its own day, and the first one prints the later date of an outcome without complaint."""
+    site.days["2026-04-18"] = rss(("900010", "20/04/2026 10:00", "20/04/2026 10:00"))
+    site.pages["/consultas/detalle/id/900010"] = award_page("20/04/2026 10:00hs")
+    assert setup("--steps", "new", "--to", "2026-04-18") == 0 and site.details() == ["900010"]
+    site.outcomes["2026-04-18"] = rss(("900030", "18/04/2026 10:00", "18/04/2026 10:00"), ("900002", "18/04/2026 12:00", "18/04/2026 12:00"))
+    site.outcomes["2026-04-20"] = rss(("900010", "20/04/2026 10:00", "20/04/2026 10:00"))
+    site.pages["/consultas/detalle/id/900030"] = award_page("18/04/2026 10:00hs")
+    site.pages["/consultas/detalle/id/900002"] = award_page("18/04/2026 12:00hs")
+    assert setup("--steps", "outcomes") == 0
+    assert site.details() == ["900010", "900030", "900002"]      # the first was fetched already
+    assert rows(tmp_path, "select lista, count(*) from listas group by 1 order by 1") == [("ADJ", 3), ("ALL", 1)]
+    # the days that are over, in the database, for the tools
+    assert recoleccion.update(database, tmp_path / "collector.db") == {"resultados": ["2026-04-18", "2026-04-19"], "llamados": ["2026-04-18", "2026-04-18"]}
+    site.outcomes["2026-04-17"] = rss(("900040", "01/02/2026 08:00", "01/02/2026 08:00"))
+    assert setup("--steps", "outcomes", "--from", "2026-04-17", "--to", "2026-04-17") == 2      # another day: the filter does not work
+
+
+def test_a_day_with_pages_left_is_not_covered(setup, site, database, tmp_path):
+    for day in ("18", "19"):
+        site.days[f"2026-04-{day}"] = rss((f"9000{day}", f"{day}/04/2026 10:00", f"{day}/04/2026 10:00"))
+        site.pages[f"/consultas/detalle/id/9000{day}"] = call_page(f"{day}/04/2026 10:00hs")
+    assert setup("--steps", "new", "--max-requests", "4") == 5
+    assert recoleccion.update(database, tmp_path / "collector.db") == {"llamados": ["2026-04-18", "2026-04-18"]}
+    assert setup("--steps", "new") == 0
+    assert recoleccion.update(database, tmp_path / "collector.db") == {"llamados": ["2026-04-18", "2026-04-19"]}
+    # a recent day listed again with pages left, or an earlier stretch begun later, take nothing back
+    setup.moment["now"] = NOW + timedelta(days=1)
+    site.days["2026-04-18"] = rss(("900050", "18/04/2026 11:00", "18/04/2026 11:00"))
+    assert setup("--steps", "new", "--max-requests", "2") == 5 and recoleccion.update(database, tmp_path / "collector.db")["llamados"][1] == "2026-04-19"
+    site.pages["/consultas/detalle/id/900050"] = call_page()
+    assert setup("--steps", "new", "--from", "2026-04-10", "--max-requests", "4") == 5
+    assert recoleccion.update(database, tmp_path / "collector.db") == {"llamados": ["2026-04-18", "2026-04-19"]}
+
+
+def test_status(setup, site, tmp_path, capsys):
+    now = datetime.now(UTC)
+    setup.moment["now"] = now
+    day = now.astimezone(feed.LOCAL).date().isoformat()
+    assert setup("--steps", "new", "--from", day) == 0
+    assert collect.status(tmp_path)["healthy"] is False               # no loop
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs/loop.state").write_text(f"collecting {int(now.timestamp())} from x --steps new\n")
+    report = collect.status(tmp_path)
+    assert report["healthy"] and report["lists"]["new"]["to"] == day and report["loop"]["state"] == "collecting"
+    assert collect.status(tmp_path, now + timedelta(minutes=70))["healthy"] is False
+    (tmp_path / "logs/loop.state").write_text(f"sleeping {int(now.timestamp()) + 86400} up to date\n")
+    assert collect.status(tmp_path, now + timedelta(hours=23))["healthy"] and not collect.status(tmp_path, now + timedelta(hours=25))["healthy"]
+    capsys.readouterr()
+    assert cli.main(["collect", "--status"]) == 0 and '"healthy": true' in capsys.readouterr().out
+
+
 # ---------------------------------------------------------------- the loop script, with a stand-in for `rupe`
 
-def loop(tmp_path, codes, **env):
+def loop(tmp_path, codes, seconds=60, **env):
     """Run scripts/collect_loop.sh; the n-th `rupe collect` ends with codes[n]."""
     fake = tmp_path / "rupe"
     fake.write_text('#!/bin/bash\necho "$*" >> "$CALLS"\n[ "$1" = collect ] || exit 0\nn=$(grep -c ^collect "$CALLS")\n'
@@ -538,19 +605,36 @@ def loop(tmp_path, codes, **env):
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     calls = tmp_path / "calls"
     script = Path(__file__).parents[2] / "scripts/collect_loop.sh"
-    done = subprocess.run([script, "2026-04-18", "--accept-missing-robots"], capture_output=True, text=True, timeout=60, check=False, env={
+    done = subprocess.run([script, "2026-04-18", "--accept-missing-robots"], capture_output=True, text=True, timeout=seconds, check=False, env={
         "PATH": os.environ["PATH"], "RUPE_CMD": str(fake), "CALLS": str(calls), "RUPE_DATA_DIR": str(tmp_path / "data"), "RUPE_ONCE": "1",
         "RUPE_TROUBLE_SLEEP": "0", "RUPE_BLOCK_SLEEP": "0", **env})
     return done.returncode, calls.read_text().splitlines() if calls.exists() else [], done.stdout
 
 
 def test_loop_runs_the_steps_and_replays(tmp_path):
-    code, calls, _ = loop(tmp_path, [5, 2, 0, 0])
+    code, calls, _ = loop(tmp_path, [5, 2, 0, 0, 0])
     first = "collect --start --from 2026-04-18 --max-requests 2000 --steps new --accept-missing-robots"
-    assert code == 0 and calls == [first, "replay"] * 3 + [first.replace("new", "open,lines"), "replay"]
+    early = first.replace("2026-04-18", "2026-01-01")
+    assert code == 0 and calls == [first, "replay"] * 3 + [early.replace("new", "outcomes"), "replay", early, "replay"]
 
 
-@pytest.mark.parametrize("codes, expected, runs", [([3, 3, 3, 0], 3, 3), ([3, 5, 3, 3, 0, 0], 0, 6), ([4], 4, 1), ([2] * 8, 2, 8)])
+def test_loop_only_with_calls_and_publishing(tmp_path):
+    code, calls, _ = loop(tmp_path, [0, 0], RUPE_OUTCOMES_FROM="", RUPE_PUBLISH="1")
+    assert code == 0 and [c.split(" --acc")[0].rsplit(" ", 1)[-1] for c in calls] == ["new", "replay", "export-ruts", "publish"]
+
+
+def test_loop_holds_still_after_it_stopped(tmp_path):
+    """Docker starts the container again after a reboot: a block must survive that."""
+    (tmp_path / "data/logs").mkdir(parents=True)
+    (tmp_path / "data/logs/loop.stopped").write_text("2027-01-01 00:00:00 blocked 3 times in a row\n")
+    with pytest.raises(subprocess.TimeoutExpired):
+        loop(tmp_path, [0], seconds=3, RUPE_HOLD="1")
+    assert not (tmp_path / "calls").exists()
+    report = collect.status(tmp_path / "data")
+    assert report["healthy"] is False and report["loop"]["state"] == "stopped" and "blocked 3 times" in report["loop"]["text"]
+
+
+@pytest.mark.parametrize("codes, expected, runs", [([3, 6, 6, 3, 6, 7, 0], 3, 6), ([3, 6, 5, 3, 0, 0, 0], 0, 7), ([4], 4, 1), ([2] * 8, 2, 8)])
 def test_loop_gives_up(tmp_path, codes, expected, runs):
     code, calls, _ = loop(tmp_path, codes)
     assert code == expected and sum(c.startswith("collect") for c in calls) == runs
@@ -559,7 +643,7 @@ def test_loop_gives_up(tmp_path, codes, expected, runs):
 def test_loop_log_is_capped_and_single(tmp_path):
     (tmp_path / "data/logs").mkdir(parents=True)
     (tmp_path / "data/logs/collect.log").write_text("x" * 500)
-    assert loop(tmp_path, [0, 0], RUPE_LOG_MAX_BYTES="400")[0] == 0
+    assert loop(tmp_path, [0] * 4, RUPE_LOG_MAX_BYTES="400")[0] == 0
     assert (tmp_path / "data/logs/collect.log.1").exists()
     holder = subprocess.Popen(["flock", str(tmp_path / "data/collect_loop.lock"), sys.executable, "-c", "print(1, flush=True); input()"],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -572,5 +656,5 @@ def test_dates_default_to_the_gap():
     parser = argparse.ArgumentParser()
     collect.register(parser.add_subparsers())
     args = parser.parse_args(["collect"])
-    assert args.start is False and args.date_from == date(2026, 4, 13) and args.delay == 5 and "extensions" not in args.steps
+    assert args.start is False and args.date_from == date(2026, 4, 1) and args.delay == 5 and args.steps == "new,outcomes" and not args.line_pages
     assert db.SCHEMA.exists()

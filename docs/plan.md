@@ -6,32 +6,31 @@
 - Raw detail pages of publications dated 2024-01-02 to 2026-04-13 are parsed into SQLite (79,841 publications).
 - The RUPE register of November 2026 is loaded (118,726 rows).
 - The query tools run on spider1, and a chatbot reaches them over the internet with a token: [deploy-spider1.md](deploy-spider1.md).
-- Nothing is collected since mid-April 2026. The collector is written and tested against a fake site, and **has never made a request
-  to the real one**. The owner decides whether it runs.
+- The collector runs since 2027-01-02, with the owner's approval: [deploy-spider1.md](deploy-spider1.md#the-collector). It fills 2026 and then adds each day.
 
 ## Sources, by period
 
 | Period | Base | What is still needed |
 |---|---|---|
 | Closed years with a file (2022 to 2025) | the file | nothing. Do not crawl them again: the 9,752 calls without outcome have none in the files either |
-| 2026 | pages, only purchases with a call, until 13 April | the 2026 file, due in January or February 2027. It brings every outcome of the year, and those of the calls captured here |
+| 2026 | pages: what the collector has read (`recoleccion`) | the 2026 file, due in January or February 2027 (not there on 2027-01-02). It brings the extensions and the lines after number 100 |
 | Current year | the collector | see below |
 | Before 2022 | nothing loaded | the same dataset has a file per year since 2002; each takes under a minute and about 230 MB |
 
-**The collector does less than it seemed.** It lists publications with the same address as the old one (`/consultas/rss/tipo-pub/ALL/...`), and the old one only brought purchases with a call, a
-quarter of the outcomes. Before relying on it for the current year, look at whether the site has a list of the purchases without a call, or use ARCE's OCDS service
-(`/ocds/rss/yyyy/mm` and one request per release, on the same host: about 400 a day), which its policy says includes them. Both need the owner's approval.
+**Two lists.** Checked on the real site on 2027-01-02. `tipo-pub/ALL`, which the old collector used, lists the purchases with a published call, by the day of the **call**: a quarter of the outcomes.
+`tipo-pub/ADJ` lists every outcome by its own day, with or without a call. For 12 November 2025 it gives 413 of the 448 outcomes of the yearly file, and nothing that the file lacks; the others
+are mostly extensions, which are not listed. The OCDS service (`/ocds/rss/yyyy/mm`) was not used.
 
 **What the collector gives that the files do not:** new days before the yearly file, losing bidders, objects, totals with taxes, and later adjustments of past awards.
 
 ## Next
 
 1. Ask ARCE for the outcomes of 10 to 31 October 2023, and whether `i410825` of OSE was loaded twice. Look at the resolutions of `i409906` and `i412640` of UTE.
-2. The owner decides: wait for the 2026 file and load it (recommended), and whether the collector runs for 2027 in the meantime.
+2. Look for the 2026 file in January and February 2027, and load it.
 3. Keep testing the chatbot, which has both tool sets, with [the catalog](catalog/cases.json).
 4. Each January and February look for the file of the year before: `rupe bulk --zip FILE --source-url URL --downloaded DATE`.
 5. The register is monthly: download the new CSV from its dataset page and run `rupe suppliers --csv FILE --source-url URL --downloaded DATE`, then `rupe export-ruts`.
-6. Look at the first further page of lines and at the first extension page that are fetched: their layouts are assumed (below).
+6. Extensions: their pages are not asked for, and their lines would need checking against what they repeat.
 
 ## What the sites say about automated access (read on 2027-01-01)
 
@@ -67,9 +66,10 @@ Code: `rupe/jobs/collect.py`, `rupe/collector/`, `scripts/collect_loop.sh`. Test
 
 | Step | What it fetches |
 |---|---|
-| `new` | The RSS of each publication day since `--from`, then the pages that are not stored, and the stored ones modified since (a call whose outcome came out). The last 7 days are listed again every day. A list of 1,000 may be cut: it is asked for in halves |
-| `open` | Calls without outcome, 30 days after their closing date (`--open-after`) and 45 days after they were last seen (`--open-every`). Each time one is still open the wait doubles (90, 180, 360 days); after 4 times it is left alone |
-| `lines` | Publications with more than 100 lines: the first page again and `/consultas/items/id/<id>/page/<n>` |
+| `new` | The RSS of calls of each day since `--from`, then the pages that are not stored, and the stored ones modified since (a call whose outcome came out). The last 7 days are listed again every day. A list of 1,000 may be cut: it is asked for in halves |
+| `outcomes` | The same with the RSS of outcomes: purchases without a call, and outcomes of old calls |
+| `open` | Calls without outcome, 30 days after their closing date (`--open-after`) and 45 days after they were last seen (`--open-every`). Each time one is still open the wait doubles (90, 180, 360 days); after 4 times it is left alone. Not in the loop: `outcomes` finds them |
+| `lines` | Publications with more than 100 lines, with `--line-pages`: the first page again and `/consultas/items/id/<id>/page/<n>`. **The site answers a redirect to them** outside a browser session, so they are not asked for and those publications keep their first 100 lines (`lineas_faltantes`) |
 | `extensions` | Pages of contract extensions and renewals. Not in the default steps: `--steps extensions` |
 
 Manners, all tested:
@@ -77,7 +77,7 @@ Manners, all tested:
 - one process (lock file), one request at a time, 5 seconds from the end of an answer to the next request, also between runs. `--delay` raises it;
   under 3 it refuses to run. A longer `Crawl-delay` in robots.txt wins.
 - robots.txt is read at the start of each run. A disallowed path, or no robots.txt at all, refuses the run; the second can be accepted with
-  `--accept-missing-robots`, which is **the owner's decision** and is needed today.
+  `--accept-missing-robots`, which the loop has: the site publishes none (read again on 2027-01-02).
 - 401, 403, 429, a challenge page or 5 strange answers in a row stop the run at once. The next one cannot start before 2, 12 or 48 hours
   (or `Retry-After`), even by hand. The loop ends for good after three blocks in a row. Nothing tries to get around a block.
 - 5xx and timeouts: four attempts, waiting 1, 5 and 15 minutes, then the run ends.
@@ -86,35 +86,12 @@ Manners, all tested:
 State is in `~/rupe-data/collector.db`: days listed, queue, last fetch of each page. Stopping at any moment is safe. Pages go to
 `~/rupe-data/raw/{detail,items,ampliaciones}/yyyy/mm/dd/`; the OpenClaw directory is mounted read-only. `rupe replay` reads both.
 
-Assumptions to check on the first pages, because these were never seen: that a further page of lines has the same boxes as the first (if not, it is
-counted as `unreadable` and the publication keeps its 100 lines), and that the RSS filter by date still works (if not, the run stops). Extension
-pages are stored but not parsed: their lines must not be added to the awards without knowing what they repeat.
+In the address of a list the date and the hour are separated by a space (`%20`). With a `+`, as the old collector wrote it, the site ignores the range and answers the latest 1,000. The run noticed it and stopped.
 
-### How to start it
+Extension pages are stored but not parsed: their lines must not be added to the awards without knowing what they repeat.
 
-```bash
-cd ~/rupe && git pull --ff-only
-C="docker compose -f deploy/spider1/docker-compose.yml"
-$C build rupe-job
-$C run --rm rupe-job rupe collect --steps new,open,lines          # the plan; this container has no network
+### The supervised test of 2027-01-02
 
-# a first look: one day, 20 requests, two minutes
-$C run --rm rupe-collect rupe collect --start --steps new --from 2026-04-14 --to 2026-04-14 --max-requests 20 --accept-missing-robots
-
-# the loop, until it is up to date and then once a day
-RUPE_COLLECT_OPTIONS=--accept-missing-robots $C --profile collect up -d rupe-collect
-$C --profile collect stop rupe-collect                            # log: ~/rupe-data/logs/collect.log
-```
-
-Plan computed on 2027-01-01 (5 s between requests, 0.7 s assumed per answer, 17 kB per page):
-
-| Work | Requests | Time | Disk |
-|---|---|---|---|
-| Gap since 2026-04-13: 264 days listed, about 25,300 pages (96 a day) | 25,600 | 40 h | 430 MB |
-| Calls without outcome: 12,710 (2,958 without those of 2024 and 2025) | 12,710 | 20 h | 216 MB |
-| Missing lines of 193 publications | 458 | 1 h | 8 MB |
-| All of it | 38,700 | 61 h | 0.65 GB |
-| Extensions (optional): 7,493 | 7,493 | 12 h | 127 MB |
-
-The second row is the most it can be: outcomes published in the gap are found by the first. Afterwards, some 100 pages a day, 10 minutes.
-`--max-gb` (20) stops it if the directory grows out of proportion.
+On a copy of the database, before the loop was started. Outcomes of 2 April 2025, fetched again: the list has 107 of the 121 of the yearly file, and the 96 compared (73 of them without a call)
+have the same date, suppliers, number of lines and amount. The 23 that were here already as pages came out identical, field by field. In the pages with a printed total and all their lines, the
+lines add up to it in every one.

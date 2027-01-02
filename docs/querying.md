@@ -67,10 +67,10 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
 | 2022 | every outcome: 103,683 | none |
 | 2023 | 101,737 outcomes; **none from 10 to 31 October**, which the file lacks | none |
 | 2024, 2025 | every outcome: 134,916 and 110,063 | only purchases with a published call: 30,861 and 30,648 outcomes |
-| 2026 | none yet | the same, until 2026-04-13 |
+| 2026 and later | none yet | purchases with a call, and every outcome (without extensions), each until the date in `recoleccion` |
 
-**Totals of 2026 are partial and cannot be compared with other years, not even month by month:** outcomes end before calls, on a different day for each buyer
-(`coverage.ultimo_resultado_del_comprador`). Totals of 2023 are a minimum. The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
+**Totals of 2026 are partial and cannot be compared with other years, not even month by month:** the collector is still filling it, extensions are missing, and each buyer has its own
+last outcome (`coverage.ultimo_resultado_del_comprador`). `coverage.anios_parciales`, and `anios_parciales` in a SQL result, have a phrase for each such year, made from the table `recoleccion`. Totals of 2023 are a minimum. The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
 
 ## The RUPE register
 

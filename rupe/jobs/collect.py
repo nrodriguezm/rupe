@@ -4,7 +4,8 @@ Without `--start` it makes no request at all: it prints what it would do and how
 process makes one request at a time. Work left over stays queued in collector.db, so stopping at any moment is safe.
 The pages go to <RUPE_COLLECT_DIR>/{detail,items,ampliaciones}/yyyy/mm/dd/; `rupe replay` turns them into rows.
 
-Exit status: 0 nothing left, 2 the site has trouble, 3 blocked, 4 refused to run, 5 a limit was reached with work left.
+Exit status: 0 nothing left, 2 the site has trouble, 3 blocked, 4 refused to run, 5 a limit was reached with work left,
+6 blocked earlier and it is too soon, 7 blocked for the third time in a row or more.
 """
 from __future__ import annotations
 
@@ -22,11 +23,12 @@ from lxml import html
 
 from rupe import db, settings
 from rupe.collector import feed, state
-from rupe.collector.client import DEFAULT_DELAY, Blocked, LimitReached, PoliteClient, Refused, Response, Stop, Trouble
+from rupe.collector.client import DEFAULT_DELAY, Blocked, LimitReached, PoliteClient, Refused, Response, Stop, TooEarly, Trouble
 from rupe.collector.feed import LOCAL, UTC_FORMAT
 from rupe.parsers.detail import NotAPublication, decode, page_items, parse_detail
 
-STEPS = ("new", "open", "lines", "extensions")
+STEPS = ("new", "outcomes", "open", "lines", "extensions")
+LISTS = {"new": feed.CALLS, "outcomes": feed.OUTCOMES}        # steps that read a list for each day
 FOLDERS = {"detalle": "detail", "items": "items", "ampliacion": "ampliaciones"}
 PATHS = {"detalle": "/consultas/detalle/id/{id}", "ampliacion": "/consultas/detalle/id/{id}", "items": "/consultas/items/id/{id}/page/{pagina}"}
 REFRESH_DAYS = 7             # the last days are listed again, at most every RELIST_HOURS
@@ -35,6 +37,8 @@ MAX_STRANGE = 5              # answers in a row that are not what was asked for
 SECONDS_PER_ANSWER = 0.7     # assumed, only for the estimate
 BYTES_PER_PAGE = 17_000      # mean of the 81,170 pages stored so far
 MAX_UNREADABLE = 3           # times that a page of lines is asked for when its answer is not one
+STUCK_MINUTES = 60           # without a request nor a change of stage; the longest wait between attempts is 15 minutes
+GIVE_UP_BLOCKS = 3
 BLOCK_HOURS = (2, 12, 48)    # no run may start before this, after the 1st, 2nd and later block in a row
 
 
@@ -60,10 +64,10 @@ class Collector:
 
     # ---------------------------------------------------------------- what to fetch
 
-    def days(self) -> list[date]:
+    def days(self, lista: str) -> list[date]:
         """Days to list: never listed, or recent and listed some hours ago. Oldest first."""
         today = self.now().astimezone(LOCAL).date()
-        done = {r["dia"]: datetime.strptime(r["leido_en"], UTC_FORMAT).replace(tzinfo=UTC) for r in self.state.execute("select * from dias")}
+        done = {r["dia"]: datetime.strptime(r["leido_en"], UTC_FORMAT).replace(tzinfo=UTC) for r in self.state.execute("select * from listas where lista = ?", (lista,))}
         out, day = [], self.args.date_from
         while day <= min(self.args.date_to or today, today):
             read = done.get(day.isoformat())
@@ -111,19 +115,23 @@ class Collector:
     # ---------------------------------------------------------------- the plan, without requests
 
     def plan(self) -> dict:
-        days = self.days() if "new" in self.args.steps else []
-        listed = {r[0] for r in self.state.execute("select dia from dias")}
-        per_day = self.db.execute("select count(*) * 1.0 / max(1, julianday(max(fecha_publicacion)) - julianday(min(fecha_publicacion)) + 1) "
-                                  "from publicaciones").fetchone()[0] or 0
+        days = {lista: self.days(lista) if step in self.args.steps else [] for step, lista in LISTS.items()}
+        listed = {tuple(r) for r in self.state.execute("select lista, dia from listas")}
+        per_day = {feed.CALLS: self.db.execute("select count(*) * 1.0 / max(1, julianday(max(fecha_publicacion)) - julianday(min(fecha_publicacion)) + 1) "
+                                               "from publicaciones").fetchone()[0] or 0,
+                   # those of the latest yearly file that have no page; the others come from the list of calls
+                   feed.OUTCOMES: self.db.execute("select count(*) / 365.0 from ocds_resultados where anio = (select max(archivo_anio) from ocds_resultados) "
+                                                  "and publicacion_id not in (select id from publicaciones)").fetchone()[0]}
         pages = {
             "queued": self.state.execute("select count(*) from paginas where estado = 'pendiente'").fetchone()[0],
-            "new_estimated": round(per_day * sum(d.isoformat() not in listed for d in days)),
+            **{f"{step}_estimated": round(per_day[lista] * sum((lista, d.isoformat()) not in listed for d in days[lista])) for step, lista in LISTS.items()},
             "open": len(self.open_calls()) if "open" in self.args.steps else 0,
             "lines": sum(n + 1 for _, n in self.missing_lines()) if "lines" in self.args.steps else 0,
             "extensions": len(self.extensions()) if "extensions" in self.args.steps else 0,
         }
-        total = len(days) + sum(pages.values())
-        return {"days_to_list": len(days), "pages": pages, "requests": total, "delay_seconds": self.args.delay,
+        n_days = sum(map(len, days.values()))
+        total = n_days + sum(pages.values())
+        return {"days_to_list": n_days, "pages": pages, "requests": total, "delay_seconds": self.args.delay,
                 "hours": round(total * (self.args.delay + SECONDS_PER_ANSWER) / 3600, 1),
                 "megabytes": round(sum(pages.values()) * BYTES_PER_PAGE / 1e6), "raw_dir": str(self.root)}
 
@@ -137,8 +145,8 @@ class Collector:
         if self.strange >= MAX_STRANGE:
             raise Blocked(f"{self.strange} strange answers in a row, the last one: {what}: HTTP {r.status}, {error}")
 
-    def _list(self, start: datetime, end: datetime) -> dict[str, feed.Item]:
-        r = self.client.get(feed.path(start, end))
+    def _list(self, lista: str, start: datetime, end: datetime) -> dict[str, feed.Item]:
+        r = self.client.get(feed.path(start, end, lista))
         try:
             if r.status != 200:
                 raise feed.NotAFeed(f"HTTP {r.status}")
@@ -147,20 +155,22 @@ class Collector:
             if r.is_challenge():
                 raise Blocked("challenge page instead of the feed") from None
             raise Trouble(f"list of {start:%Y-%m-%d}: {exc}") from None
-        outside = sum(1 for i in items if i.publicado and not start - timedelta(days=1) <= i.publicado <= end + timedelta(days=1))
+        # a call that already has an outcome prints the date of the outcome, which is later
+        latest = end + timedelta(days=1) if lista == feed.OUTCOMES else datetime.max.replace(tzinfo=LOCAL)
+        outside = sum(1 for i in items if i.publicado and not start - timedelta(days=1) <= i.publicado <= latest)
         if outside * 2 > len(items):
             raise Trouble(f"list of {start:%Y-%m-%d}: {outside} of {len(items)} publications are of other dates; the filter does not work")
         if len(items) >= feed.FULL:            # probably cut: ask for each half
             if end - start < timedelta(minutes=2):
                 raise Trouble(f"{len(items)} publications in one minute, {start}")
             middle = (start + (end - start) / 2).replace(second=0, microsecond=0)
-            return self._list(start, middle - timedelta(seconds=1)) | self._list(middle, end)
+            return self._list(lista, start, middle - timedelta(seconds=1)) | self._list(lista, middle, end)
         return {i.id: i for i in items}
 
-    def discover(self, day: date) -> None:
+    def discover(self, lista: str, day: date) -> None:
         read = self.now().strftime(UTC_FORMAT)
         start = datetime(day.year, day.month, day.day, tzinfo=LOCAL)
-        items = self._list(start, start + timedelta(days=1, seconds=-1))
+        items = self._list(lista, start, start + timedelta(days=1, seconds=-1))
         new = changed = 0
         for item in items.values():
             seen = self.seen.get(item.id)
@@ -170,9 +180,10 @@ class Collector:
             elif item.modificado and item.modificado.astimezone(UTC).strftime(UTC_FORMAT) > seen:
                 changed += 1                   # e.g. a call whose outcome was published that day
                 state.want(self.state, "detalle", item.id, "modificada")
-        self.state.execute("insert or replace into dias values (?,?,?)", (day.isoformat(), len(items), read))
+        self.state.execute("insert into listas (lista, dia, listadas, leido_en) values (?,?,?,?) on conflict do update "
+                           "set listadas = excluded.listadas, leido_en = excluded.leido_en", (lista, day.isoformat(), len(items), read))
         self.state.commit()
-        self.log(f"{day} listed={len(items)} new={new} changed={changed}")
+        self.log(f"{lista} {day} listed={len(items)} new={new} changed={changed}")
 
     # ---------------------------------------------------------------- fetching
 
@@ -227,7 +238,7 @@ class Collector:
                     still_open = row["motivo"] == "abierta" and done["clase"] == "llamado"
                     done["relecturas"] = row["relecturas"] + 1 if still_open else row["relecturas"]
                     self.seen[id_] = done["pedida_en"]
-        if tipo != "ampliacion" and done["estado"] == "ok":
+        if tipo != "ampliacion" and done["estado"] == "ok" and self.args.line_pages:
             # the numbered links are a window: the last pages only appear on the later ones
             for n in range(2 if tipo == "detalle" else pagina + 1, pages + 1):
                 if not self.state.execute("select 1 from paginas where tipo = 'items' and id = ? and pagina = ?", (id_, n)).fetchone():
@@ -264,13 +275,15 @@ class Collector:
     def run(self) -> None:
         self.log(self.client.load_robots(self.args.accept_missing_robots))
         sample = datetime(2026, 1, 1, tzinfo=LOCAL)
-        self.client.require(feed.path(sample, sample), *(p.format(id=1, pagina=2) for p in PATHS.values()))
+        self.client.require(*(feed.path(sample, sample, lista) for lista in LISTS.values()), *(p.format(id=1, pagina=2) for p in PATHS.values()))
         self.check_disk()
         self.fetch_queue()                     # what an earlier run left
-        if "new" in self.args.steps:
-            for day in self.days():
-                self.discover(day)
+        self._complete()
+        for step, lista in LISTS.items():
+            for day in self.days(lista) if step in self.args.steps else ():
+                self.discover(lista, day)
                 self.fetch_queue()
+                self._complete()
         for step, tipo, motivo, ids in (("open", "detalle", "abierta", self.open_calls), ("lines", "detalle", "lineas", self._incomplete),
                                         ("extensions", "ampliacion", "ampliacion", self.extensions)):
             if step in self.args.steps:
@@ -279,6 +292,11 @@ class Collector:
                 self.state.commit()
                 self.log(f"step={step} pages={len(wanted)}")
                 self.fetch_queue()
+
+    def _complete(self) -> None:
+        """The queue is empty: every page that the lists asked for was fetched."""
+        self.state.execute("update listas set completa = 1 where completa = 0")
+        self.state.commit()
 
     def _incomplete(self) -> list[str]:
         """The first page is fetched again too: the lines of April and of today may not be the same."""
@@ -303,7 +321,7 @@ def execute(args, **client_options) -> int:
             collector = Collector(args, client)
             until = state.get_meta(collector.state, "blocked_until")
             if until > collector.now().strftime(UTC_FORMAT):
-                raise Refused(f"the site blocked an earlier run: nothing may run before {until}")
+                raise TooEarly(f"the site blocked an earlier run: nothing may run before {until}")
             collector.run()
             state.set_meta(collector.state, "blocks", 0)
         except Stop as exc:
@@ -315,6 +333,7 @@ def execute(args, **client_options) -> int:
                 wait = max(timedelta(hours=BLOCK_HOURS[min(blocks, len(BLOCK_HOURS)) - 1]), timedelta(seconds=exc.retry_after))
                 state.set_meta(collector.state, "blocks", blocks)
                 state.set_meta(collector.state, "blocked_until", (collector.now() + wait).strftime(UTC_FORMAT))
+                code = 7 if blocks >= GIVE_UP_BLOCKS else code
                 reason = f"BLOCKED ({blocks} in a row, next run in {wait}): {reason}"
         summary = {"stage": "collect", "exit": code, "reason": reason}
         if collector:
@@ -327,7 +346,44 @@ def execute(args, **client_options) -> int:
         return code
 
 
+# ---------------------------------------------------------------- what it is doing, without requests
+
+def _utc(value: datetime) -> str:
+    return value.astimezone(UTC).strftime(UTC_FORMAT)
+
+
+def status(data_dir: Path, now: datetime | None = None) -> dict:
+    """What collector.db and the loop's state file say. `healthy` is false when the loop stopped, when the site blocked its last run, or when it has done nothing for STUCK_MINUTES."""
+    now, path = now or datetime.now(UTC), data_dir / "collector.db"
+    loop_file = data_dir / "logs" / "loop.state"
+    words = loop_file.read_text().split(maxsplit=2) if loop_file.is_file() else []           # "<state> <epoch> <text>"
+    loop = {"state": words[0], "since_or_until": _utc(datetime.fromtimestamp(int(words[1]), UTC)), "text": "".join(words[2:]).strip()} if len(words) > 1 else None
+    out = {"stage": "collect", "now": _utc(now), "loop": loop}
+    last = loop_file.stat().st_mtime if words else 0.0
+    if path.is_file():
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+        names = {lista: step for step, lista in LISTS.items()}
+        out["lists"] = {names[lista]: {"from": a, "to": b, "days": n, "read_at": read}
+                        for lista, a, b, n, read in conn.execute("select lista, min(dia), max(dia), count(*), max(leido_en) from listas group by 1")}
+        out["pages"] = dict(conn.execute("select estado, count(*) from paginas group by 1").fetchall())
+        ago = _utc(now - timedelta(hours=24))
+        out["fetched_last_24h"] = conn.execute("select count(*) from paginas where pedida_en > ?", (ago,)).fetchone()[0]
+        out["last_request"] = conn.execute("select max(t) from (select max(pedida_en) as t from paginas union all select max(leido_en) from listas)").fetchone()[0]
+        out["blocked_until"] = state.get_meta(conn, "blocked_until") if int(state.get_meta(conn, "blocks", "0")) else None
+        conn.close()
+        if out["last_request"]:
+            last = max(last, datetime.strptime(out["last_request"], UTC_FORMAT).replace(tzinfo=UTC).timestamp())
+    kind = loop["state"] if loop else None
+    asleep = kind == "sleeping" and now.timestamp() < int(words[1]) + 600
+    out["healthy"] = bool(loop) and kind != "stopped" and not out.get("blocked_until") and (asleep or now.timestamp() - last < STUCK_MINUTES * 60)
+    return out
+
+
 def _cmd(args) -> int:
+    if args.status:
+        report = status(settings.DATA_DIR)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["healthy"] else 1
     args.steps = [s.strip() for s in args.steps.split(",") if s.strip()]
     if unknown := set(args.steps) - set(STEPS):
         raise SystemExit(f"rupe collect: unknown step(s) {', '.join(sorted(unknown))}; there are {', '.join(STEPS)}")
@@ -345,9 +401,11 @@ def _cmd(args) -> int:
 def register(subparsers) -> None:
     p = subparsers.add_parser("collect", help="fetch new pages from the procurement site (without --start: only the plan)")
     p.add_argument("--start", action="store_true", help="make the requests; without it nothing is requested")
-    p.add_argument("--from", dest="date_from", type=date.fromisoformat, default=date(2026, 4, 13), help="first publication day (default 2026-04-13)")
+    p.add_argument("--status", action="store_true", help="print what the collector is doing and what is left; exit status 1 if it is stopped or stuck")
+    p.add_argument("--from", dest="date_from", type=date.fromisoformat, default=date(2026, 4, 1), help="first day to list (default 2026-04-01)")
     p.add_argument("--to", dest="date_to", type=date.fromisoformat, help="last publication day (default today)")
-    p.add_argument("--steps", default="new,open,lines", help=f"comma list of {', '.join(STEPS)} (default new,open,lines)")
+    p.add_argument("--steps", default="new,outcomes", help=f"comma list of {', '.join(STEPS)} (default new,outcomes)")
+    p.add_argument("--line-pages", action="store_true", help="ask for the pages of lines after the first 100. The site only gives them inside a browser session: it answers a redirect here")
     p.add_argument("--delay", type=float, default=float(os.getenv("RUPE_REQUEST_DELAY", DEFAULT_DELAY)), help="seconds between requests (default 5, at least 3)")
     p.add_argument("--max-requests", type=int, help="stop after this many requests (exit status 5)")
     p.add_argument("--max-gb", type=float, default=20, help="stop when the raw directory is over this size")
