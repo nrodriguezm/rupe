@@ -20,22 +20,45 @@ services:
     cpus: 6
     init: true
 
-  # Collector: the only service that talks to the procurement site. NOT started by `up`: it needs its profile,
-  # the owner's approval and the steps in docs/plan.md.
+  # Collector, by hand: the plan, a test day, the status. It needs its profile: `up` does not start it.
   rupe-collect:
     image: rupe:local
-    container_name: rupe-collect
     profiles: ["collect"]
     user: "${RUPE_UID:-1000}:${RUPE_GID:-1000}"
-    command: scripts/collect_loop.sh ${RUPE_COLLECT_FROM:-2026-04-13} ${RUPE_COLLECT_OPTIONS:-}
-    environment:
+    command: ["rupe", "collect", "--status"]
+    environment: &collect_environment
       RUPE_REQUEST_DELAY: "${RUPE_REQUEST_DELAY:-5}"      # seconds; the program refuses less than 3
-    volumes:
+    volumes: &collect_volumes
       - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}:/data
       - ${RUPE_RAW_HOST:-/home/nrodriguezm/.openclaw/workspace/rupe/raw_storage}:/raw:ro
     cpus: 2
     init: true
-    restart: "no"              # after a block it must stay stopped
+
+  # The collection loop: collect, replay, publish, and again every day. The only service that talks to the procurement site. Approved by
+  # the owner on 2027-01-02. `--accept-missing-robots`: the site publishes no robots.txt (docs/plan.md).
+  # After repeated blocks it holds still, also over a restart, until ~/rupe-data/logs/loop.stopped is removed.
+  rupe-loop:
+    image: rupe:local
+    container_name: rupe-loop
+    profiles: ["loop"]
+    user: "${RUPE_UID:-1000}:${RUPE_GID:-1000}"
+    command: ["scripts/collect_loop.sh", "${RUPE_COLLECT_FROM:-2026-04-01}", "--accept-missing-robots"]
+    environment:
+      <<: *collect_environment
+      RUPE_OUTCOMES_FROM: "${RUPE_OUTCOMES_FROM-2026-01-01}"      # every outcome, with a call or not; empty = only purchases with a call
+      RUPE_PUBLISH: "1"
+      RUPE_HOLD: "1"
+    volumes: *collect_volumes
+    cpus: 2
+    mem_limit: 4g
+    init: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rupe", "collect", "--status"]
+      interval: 5m
+      timeout: 60s
+      retries: 2
+      start_period: 5m
     logging:
       options: {max-size: "10m", max-file: "3"}
 

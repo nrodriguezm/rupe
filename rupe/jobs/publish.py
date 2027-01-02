@@ -22,7 +22,7 @@ from rupe.transforms.normalize import norm
 # Ids, dates, addresses of files and RUTs: a masked digit would break them, and they are not free text.
 _KEPT = frozenset("""id publicacion_id relacionada_id original_id release_id rut proveedor_rut identificacion source_url doc
     sha256 capturado descargado cargado_en generado fecha hora fecha_publicacion hora_publicacion fecha_resolucion fecha_compra recepcion_ofertas
-    primera_fecha ultima_fecha cod_articulo comprador_cod codigo parser_version paquete archivo mes huecos""".split())
+    primera_fecha ultima_fecha desde hasta actualizado cod_articulo comprador_cod codigo parser_version paquete archivo mes huecos""".split())
 
 
 # Addresses of documents: a number is masked when it is a known one, also if that breaks the address.

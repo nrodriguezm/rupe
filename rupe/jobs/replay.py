@@ -235,11 +235,12 @@ def parse(conn, raw, workers: int, year: int | None = None, limit: int | None = 
 # ---------------------------------------------------------------- commands
 
 def _run(args, stages) -> int:
+    from rupe.jobs import recoleccion
     from rupe.jobs import suppliers as suppliers_job
 
     conn, raw = db.connect(), args.raw
     calls = {
-        "scan": lambda: scan(conn, raw, args.workers),
+        "scan": lambda: scan(conn, raw, args.workers) | {"collected": recoleccion.update(conn, settings.DATA_DIR / "collector.db")},
         "parse": lambda: parse(conn, raw, args.workers, args.year, args.limit, args.force),
         "suppliers": lambda: suppliers_job.build(conn),
     }

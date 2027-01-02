@@ -562,3 +562,23 @@ def test_the_largest_can_be_cited_without_another_call(database):
         result = call_tool(tool, arguments)
         assert result["largest"] and all(row["publicacion_id"] and row["source_url"] for row in result["largest"])
         assert result["awards_returned"] == len(result.get("largest_awards", result["awards"] if "awards" in result else [])) <= result["awards_total"] and result["totals_all_years"]
+
+
+def test_partial_years_say_how_far_the_collector_got(database):
+    def phrase(**read):
+        database.execute("delete from recoleccion")
+        database.executemany("insert into recoleccion values (?,?,?,'2026-07-01T00:00:00Z')", [(k, *v) for k, v in read.items()])
+        database.commit()
+        found = core.call_tool("rupe_sql_query", {"sql": "select count(*) from compras where anio = 2026"})
+        tool = core.call_tool("rupe_buyer_awards", {"buyer": "prueba"})["coverage"]
+        if read:
+            assert tool["anios_parciales"][0]["frase"] in tool["aviso"] and found["anios_parciales"] == [tool["anios_parciales"][0]["frase"]]
+        return found.get("anios_parciales")
+
+    assert phrase() is None
+    assert phrase(llamados=("2026-04-01", "2026-06-10")) == ["2026 es parcial: solo compras con llamado publicado, hasta el 10 de junio"]
+    assert phrase(llamados=("2026-04-01", "2026-06-10"), resultados=("2026-01-01", "2026-02-03")) == [
+        "2026 es parcial: todos los resultados hasta el 3 de febrero (sin ampliaciones); después, solo compras con llamado publicado, hasta el 10 de junio"]
+    assert phrase(llamados=("2026-04-01", "2027-01-01"), resultados=("2026-01-01", "2027-01-01")) == ["2026: resultados publicados hasta el 31 de diciembre, sin las ampliaciones"]
+    assert "anios_parciales" not in core.call_tool("rupe_sql_query", {"sql": "select count(*) from compras where anio = 2024"})
+    assert "anios_parciales" in core.call_tool("rupe_sql_query", {"sql": "select anio, count(*) from compras group by 1"})
