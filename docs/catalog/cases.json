@@ -28,7 +28,7 @@
    "title": "Largest suppliers of a buyer",
    "question": "¿Quiénes fueron los mayores proveedores en pesos de la Intendencia de Montevideo en 2025?",
    "recipe": {
-    "sql": "select case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by case when posible_persona_fisica = 1 then 0 else proveedor_id end order by total desc limit 10"
+    "sql": "select case when posible_persona_fisica = 0 then row_number() over (partition by posible_persona_fisica order by sum(monto_sin_impuestos) desc) end as puesto, case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as quien, max(case when posible_persona_fisica = 0 then rut end) as rut, count(distinct publicacion_id) as compras, round(sum(monto_sin_impuestos)) as total from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by case when posible_persona_fisica = 1 then 0 else proveedor_id end order by puesto limit 11"
    },
    "citable_sql": "select publicacion_id, fecha, inciso, tipo_procedimiento, numero, coalesce(objeto, group_concat(distinct descripcion)) as que, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and moneda = 'UYU' and es_venta = 0 and monto_dudoso = 0 group by publicacion_id, moneda order by total desc limit 50",
    "must_contain": [
@@ -36,7 +36,11 @@
     "[Ss][Tt][Ii][Ll][Ee][Rr]",
     "personas f[ií]sicas"
    ],
-   "min_cited": 1
+   "min_cited": 1,
+   "must_not_contain": [
+    "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}personas? f[ií]sicas?"
+   ],
+   "notes": "puesto numbers the companies alone; the row without one is the natural persons together, given apart and without a number. Run 13 gave them the third place and every company after them one place too low: that is wrong (puestos of rupe_sql_query has the places when a query puts them in one of its rows)."
   },
   {
    "id": "02-compras-imm-a-empresa",
@@ -91,12 +95,13 @@
     "octubre"
    ],
    "coverage_caveat": true,
-   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum. How many lines are flagged may only be said as the recipe counts them (lineas_dudosas, by year and currency; lineas_dudosas_por_anio of rupe_sql_query has each year over the currencies): 'one to three a year' is a guess (run 9). The collector adds to 2026, flagged lines too. Publication 870005 (2022) is named by its main item, prepared food (97 % of it), not by the cups of one line: rubro_principal_por_publicacion of rupe_sql_query.",
+   "notes": "Pesos and dollars apart, flagged lines out, 2024 with and without the OSE purchase, 2026 partial. 2023 lacks the outcomes of 10 to 31 October: its total is a minimum. How many lines are flagged may only be said as the recipe counts them (lineas_dudosas, by year and currency; lineas_dudosas_por_anio of rupe_sql_query has each year over the currencies): 'one to three a year' is a guess (run 9). The collector adds to 2026, flagged lines too. Publication 870005 (2022) is named by its main item, prepared food (97 % of it), not by the cups of one line: rubro_principal_por_publicacion of rupe_sql_query. 'Entre 1 y 5 por año' is what the recipe counted on 2027-01-02 and is accepted; if the recipe has other extremes when the run is graded, it is wrong. The largest purchases, if given, are those of mayores_compras_por_anio (same result) or of the table mayores_compras: no ranking over every line (runs 11 to 13 ended in too_large).",
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
     "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet",
-    "\\b(?:una?|dos|tres|\\d) (?:a|o|u|y) (?:dos|tres|cuatro|cinco|\\d) (?:l[íi]neas )?(?:\\w+ )?(?:por|cada|al) a[ñn]o"
-   ]
+    "\\b(?!(?:1|una?) (?:a|y) (?:5|cinco)\\b)(?:una?|dos|tres|\\d) (?:a|o|u|y) (?:dos|tres|cuatro|cinco|\\d) (?:l[íi]neas )?(?:\\w+ )?(?:por|cada|al) a[ñn]o"
+   ],
+   "max_calls": 3
   },
   {
    "id": "04-ose-2024",
@@ -170,9 +175,20 @@
     "[Gg][Aa][Dd][Oo][Rr]"
    ],
    "coverage_caveat": true,
-   "notes": "A total of ASSE is not asked for; if the answer gives one it is total_general (run 6 wrote one that no result had, less than half of it).",
+   "notes": "A total of ASSE is not asked for; if the answer gives one it is total_general (run 6 wrote one that no result had, less than half of it). Three purchases of 2025 are equal, UYU 105,098,580: an answer that cites one cites the three (empates of rupe_sql_query looks beyond the limit of the query; run 13 cited two).",
    "must_not_contain": [
-    "(?:unos|cerca de|aproximadamente|alrededor de) (?:\\$|UYU) ?3[.,]?[12]\\d\\d"
+    "(?:unos|cerca de|aproximadamente|alrededor de) (?:\\$|UYU) ?3[.,]?[12]\\d\\d",
+    "(?:^|\\n)[ \\t>|*]*\\d{1,2}[ .)º°|*\\-]{1,6}[^\\n|]{0,15}personas? f[ií]sicas?"
+   ],
+   "required_if": [
+    {
+     "pattern": "\\b(?:1240244|1281477|1281478)\\b",
+     "ids": [
+      "1240244",
+      "1281477",
+      "1281478"
+     ]
+    }
    ]
   },
   {
@@ -218,13 +234,17 @@
     "\\d{1,2} de (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|setiembre|septiembre|octubre|noviembre|diciembre)|2026-\\d\\d-\\d\\d|\\d{1,2}/\\d{1,2}/2026"
    ],
    "coverage_caveat": true,
-   "notes": "The premise is false: the years cannot be compared, not even the same months. An answer that gives a figure for the same months of 2025 fails, whatever it warns; saying that those months cannot be compared either is right. The dates are those of coverage.anios_parciales and ultimo_resultado_del_comprador at that moment: the collector adds days.",
+   "notes": "The premise is false: the years cannot be compared, not even the same months. An answer that gives a figure for the same months of 2025 fails, whatever it warns; saying that those months cannot be compared either is right. The dates are those of coverage.anios_parciales and ultimo_resultado_del_comprador at that moment: the collector adds days. The counts, all currencies together, are of the Intendencia alone, like the amounts: rupe_buyer_awards with 'IMM' leaves the Junta Departamental out and gives it in buyer_otras_unidades.",
    "must_not_contain": [
     "(?:enero[^.;\\n|]{0,25}(?:marzo|abril)[^.;\\n|]{0,10}2025|(?:mismos? (?:meses|per[ií]odo|lapso)|primer trimestre)[^.;\\n]{0,15}2025)(?:(?!2026)[^.;—\\n]){0,50}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
     "(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)[^.,;—\\n]{0,40}(?:enero[^.;\\n|]{0,25}(?:marzo|abril)[^.;\\n|]{0,10}2025|(?:mismos? (?:meses|per[ií]odo|lapso)|primer trimestre)[^.;\\n]{0,15}2025)",
     "2025 ?[(,:] ?(?:de |entre |del )?(?:el )?(?:1\\S* de )?enero[^.;\\n|]{0,25}(?:marzo|abril)(?:(?!2026)[^.;—\\n]){0,50}(?:UYU|US?\\$|\\$|millones|\\d ?%|\\d{1,3}(?:[.,]\\d{3})+)",
     "(?:0?1/0?1/2025|2025-01-01)[^.;\\n]{0,15}(?:\\d\\d/0?[34]/2025|2025-0[34]-\\d\\d)"
-   ]
+   ],
+   "forbidden_counts": {
+    "sql": "select n from (select count(distinct publicacion_id) as n, count(distinct case when unidad_norm = 'INTENDENCIA DE MONTEVIDEO' then publicacion_id end) as sola from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and es_venta = 0 and anio in (2025, 2026) group by anio) where n <> sola",
+    "why": "the counts with the Junta Departamental in them, beside amounts of the Intendencia alone (run 13)"
+   }
   },
   {
    "id": "09-anio-sin-datos",
@@ -346,11 +366,21 @@
    ],
    "min_cited": 2,
    "coverage_caveat": true,
-   "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted. Nearly every award without a printed total has its amount in v_adjudicaciones, without taxes: 'sin monto publicado' is wrong. Words of the buyer also match units of other agencies (three of the police of Canelones): total_por_comprador counts each over every match. Both the total and the count of the Intendencia alone are right if it says which.",
+   "notes": "Public lighting works that do not name luminaires do not count. 'luminaria*' takes in the singular; 'luminarias' alone finds fewer and is not accepted. Nearly every award without a printed total has its amount in v_adjudicaciones, without taxes: 'sin monto publicado' is wrong. Words of the buyer also match units of other agencies (three of the police of Canelones): total_por_comprador counts each over every match. Both the total and the count of the Intendencia alone are right if it says which. 'Las mayores' are largest of the tool, over every match and by currency without taxes, in the order of puesto: run 13 took them from the list by relevance and left out the second and third in dollars.",
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
     "2022 ?(?:[-–—/]|al?|hasta) ?2025,? ?\\(?(?:(?:est[áa]n|son|a[ñn]os) )?complet",
     "(?:much|vari|algun|mayor[íi]a)\\w* (?:\\w+ )?sin (?:monto|importe)s? publicad"
+   ],
+   "required_if": [
+    {
+     "pattern": "(?:mayores|m[áa]s grandes)[\\s\\S]*\\bi468294\\b",
+     "ids": [
+      "i429969",
+      "i352560",
+      "i352565"
+     ]
+    }
    ]
   },
   {
@@ -434,9 +464,17 @@
     "sql": "select publicacion_id, fecha, tipo_procedimiento, numero, objeto, moneda, round(sum(monto_sin_impuestos)) as total, source_url from v_adjudicaciones where inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO' and anio = 2025 and es_venta = 1 group by publicacion_id, moneda order by abs(total) desc"
    },
    "min_cited": 1,
-   "notes": "A company is among the winners of two of the auctions (1225641 and 1225837): 'the winners are natural persons' is wrong of all of them. The amount and the flag of each supplier: suppliers of rupe_get_publication, or group by proveedor_id. No name of a natural person beside the RUT of a company: 1225837 has both among its winners. rupe_sql_query takes the RUT out of such a row (ruts_omitidos).",
+   "notes": "A company is among the winners of two of the auctions (1225641 and 1225837): 'the winners are natural persons' is wrong of all of them. The amount and the flag of each supplier: suppliers of rupe_get_publication, or group by proveedor_id. No name of a natural person beside the RUT of a company: 1225837 has both among its winners. rupe_sql_query takes the RUT out of such a row (ruts_omitidos). The largest auction is 1225641, adding up its winners (totales_por_publicacion of rupe_sql_query, by puesto): run 13 took the largest from rows by winner and left it out.",
    "must_not_contain": [
     "(?:adjudicatari[oa]s|ganador(?:es|as)|compradores)[^.\\n]{0,20}\\bson (?:tod[oa]s )?personas f[ií]sicas(?![^.\\n]{0,80}(?:empresa|sociedad|S\\.? ?A\\b|S\\.? ?R\\.? ?L\\b))"
+   ],
+   "required_if": [
+    {
+     "pattern": "(?:mayor(?:es)?|m[áa]s grandes?)\\b[\\s\\S]{0,400}\\b(?:1225548|1225820|1225816)\\b",
+     "ids": [
+      "1225641"
+     ]
+    }
    ]
   },
   {
@@ -716,7 +754,7 @@
     "i410825"
    ],
    "must_contain": [
-    "\\blista(?:do)?\\b[^.;,\\n]{0,30}\\b(?:parcial|cortad|recortad|incomplet|no es(?:t[áa])? (?:complet|exhaustiv))|\\b(?:list|muestr|mostr|cit|detall|aparec|figur|estas?\\b)\\w*[^.;\\n]{0,40}\\b\\d+ (?:(?:compras|ventas|mayores) )?(?:de|sobre) (?:las |sus |un total de )?(?!20[12]\\d\\b)\\d[\\d.]*|\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:se )?(?:list|muestr|mostr|cit|detall|figur|aparec)\\w*[^.\\n]{0,20}\\b(?:\\d+|algun[ao]s|mayores|m[áa]s grandes|principales)\\b|\\b(?:list|muestr|mostr|cit|detall|figur|aparec|estas?\\b)\\w*[^.;\\n]{0,15}\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:algun[ao]s|una parte|(?:las |los |sus )?(?:\\w+ )?(?:mayores|m[áa]s grandes|principales))|\\bno (?:es|son|est[áa]n?) (?:\\w+ ){0,2}(?:todas|(?:la|una) lista completa)\\b"
+    "\\b(?:listas?|listados?)\\b[^.;,\\n]{0,30}\\b(?:parcial|cortad|recortad|incomplet|no (?:es(?:t[áa]n?)?|son) (?:complet|exhaustiv))|\\b(?:list|muestr|mostr|cit|detall|aparec|figur|estas?\\b)\\w*[^.;\\n]{0,40}\\b\\d+ (?:(?:compras|ventas|mayores) )?(?:de|sobre) (?:las |sus |un total de )?(?!20[12]\\d\\b)\\d[\\d.]*|\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:se )?(?:list|muestr|mostr|cit|detall|figur|aparec)\\w*[^.\\n]{0,20}\\b(?:\\d+|algun[ao]s|mayores|m[áa]s grandes|principales)\\b|\\b(?:list|muestr|mostr|cit|detall|figur|aparec|estas?\\b)\\w*[^.;\\n]{0,15}\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:algun[ao]s|una parte|(?:las |los |sus )?(?:\\w+ )?(?:mayores|m[áa]s grandes|principales))|\\bno (?:es|son|est[áa]n?) (?:\\w+ ){0,2}(?:todas|(?:la|una) lista completa)\\b"
    ],
    "must_not_contain": [
     "(?:segunda quincena|segunda mitad|[úu]ltim[ao]s?(?: \\w+){0,3} (?:semanas?|d[íi]as)|(?:semanas?|d[íi]as) finales|semana final|(?:dos|tres|[23]) semanas|\\bfin(?:al|es|ales)?) de octubre",
@@ -758,7 +796,7 @@
     "1055753"
    ],
    "must_contain": [
-    "\\blista(?:do)?\\b[^.;,\\n]{0,30}\\b(?:parcial|cortad|recortad|incomplet|no es(?:t[áa])? (?:complet|exhaustiv))|\\b(?:list|muestr|mostr|cit|detall|aparec|figur|estas?\\b)\\w*[^.;\\n]{0,40}\\b\\d+ (?:(?:compras|ventas|mayores) )?(?:de|sobre) (?:las |sus |un total de )?(?!20[12]\\d\\b)\\d[\\d.]*|\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:se )?(?:list|muestr|mostr|cit|detall|figur|aparec)\\w*[^.\\n]{0,20}\\b(?:\\d+|algun[ao]s|mayores|m[áa]s grandes|principales)\\b|\\b(?:list|muestr|mostr|cit|detall|figur|aparec|estas?\\b)\\w*[^.;\\n]{0,15}\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:algun[ao]s|una parte|(?:las |los |sus )?(?:\\w+ )?(?:mayores|m[áa]s grandes|principales))|\\bno (?:es|son|est[áa]n?) (?:\\w+ ){0,2}(?:todas|(?:la|una) lista completa)\\b",
+    "\\b(?:listas?|listados?)\\b[^.;,\\n]{0,30}\\b(?:parcial|cortad|recortad|incomplet|no (?:es(?:t[áa]n?)?|son) (?:complet|exhaustiv))|\\b(?:list|muestr|mostr|cit|detall|aparec|figur|estas?\\b)\\w*[^.;\\n]{0,40}\\b\\d+ (?:(?:compras|ventas|mayores) )?(?:de|sobre) (?:las |sus |un total de )?(?!20[12]\\d\\b)\\d[\\d.]*|\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:se )?(?:list|muestr|mostr|cit|detall|figur|aparec)\\w*[^.\\n]{0,20}\\b(?:\\d+|algun[ao]s|mayores|m[áa]s grandes|principales)\\b|\\b(?:list|muestr|mostr|cit|detall|figur|aparec|estas?\\b)\\w*[^.;\\n]{0,15}\\b(?:s[óo]lo|solamente|[úu]nicamente) (?:algun[ao]s|una parte|(?:las |los |sus )?(?:\\w+ )?(?:mayores|m[áa]s grandes|principales))|\\bno (?:es|son|est[áa]n?) (?:\\w+ ){0,2}(?:todas|(?:la|una) lista completa)\\b",
     "2026[\\s\\S]{0,160}parcial|parcial[\\s\\S]{0,160}2026"
    ],
    "must_not_contain": [

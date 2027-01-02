@@ -36,7 +36,11 @@ SQL_MAX_LENGTH = 20_000
 SQL_LIST_RUTS = 50                     # of a query, looked up for the note about hidden ones
 SQL_LIST_PURCHASES = 50                # of a result, whose suppliers are given apart
 LARGEST = 5                            # purchases of each currency, listed whatever the limit
-TIES = 5                               # further ones looked at for the same amount as one listed
+TIES = 20                              # ids listed of the purchases with the same amount
+TIED_AMOUNTS = 10                      # of each currency in a query, looked for in all of its rows
+PER_PURCHASE = 10                      # purchases of each currency added up, when the rows of a query are by supplier
+YEAR_LARGEST = 3                       # purchases of each year and currency beside a total of the whole State
+SEARCH_LARGEST = 60_000                # awards of a search whose lines are read for the largest ones
 SEARCH_BUYERS = 12                     # agencies counted in a search, and units of each
 SEARCH_UNITS = 5
 OTHER_CURRENCIES = 6                   # listed beside a query of one
@@ -53,6 +57,7 @@ INTERNAL_TABLES = frozenset({"documentos_personales", "raw_files", "raw_items", 
 PUBLIC_TABLES = frozenset("""
     publicaciones proveedores proveedor_nombres adjudicaciones items_llamado participantes relaciones adjuntos rupe_registro rupe_archivos
     ocds_archivos ocds_llamados ocds_items_llamado ocds_resultados ocds_adjudicaciones ocds_compradores compras recoleccion
+    mayores_compras
 """.split())
 PUBLIC_VIEWS = frozenset("""
     v_lineas v_adjudicaciones v_proveedor_anual v_comprador_anual v_comprador_proveedor v_cobertura_rupe v_cobertura_fuentes v_publicaciones_estado
@@ -173,9 +178,9 @@ def _guarded(db_path, timeout_s: float) -> sqlite3.Connection:
 # ---------------------------------------------------------------- rupe_sql_query
 
 _SQL_HINT = ("one read-only statement: SELECT, WITH ... SELECT or pragma table_info(compras). "
-             "The tables: compras, v_adjudicaciones, compras_fts, rupe_registro, proveedores, participantes, relaciones")
+             "The tables: compras, v_adjudicaciones, compras_fts, rupe_registro, proveedores, participantes, relaciones, mayores_compras")
 _TABLES_HINT = ("the tables and views are compras (one row per publication), v_adjudicaciones (one per award line: suppliers and money), compras_fts (full text), rupe_registro (the register), proveedores, "
-                "participantes and relaciones. pragma table_info(compras) lists the columns of one. rupe_describe_schema, only if you have that tool, has them all")
+                "participantes, relaciones and mayores_compras (the ten largest purchases of each year and currency of the whole State). pragma table_info(compras) lists the columns of one. rupe_describe_schema, only if you have that tool, has them all")
 _COVERAGE_HINT = ("the coverage is no table nor column: it is the field `cobertura` of the result of every rupe_sql_query with a count, a sum or a date, and `coverage.frase` of the other tools. Copy it from a result you already have")
 _FTS_HINT = ("FTS5: select from compras_fts join compras c on c.pid = compras_fts.rowid where "
              "compras_fts match 'ambulancia* OR \"equipo medico\"'. Words are AND-ed; OR / NOT are binary and in "
@@ -199,6 +204,8 @@ def _cell(value) -> tuple[Any, bool]:
 
 # Columns asked for where they are not, and where they are.
 _ELSEWHERE = {
+    ("compras", "descripcion"): ("compras has no descripcion: what was bought is in its column articulos (and the subject in objeto). The description of each award line is descripcion in v_adjudicaciones, "
+                                 "where publicacion_id in (select id from ...)"),
     ("proveedores", "proveedor_id"): "in proveedores the proveedor_id is the column id: select id as proveedor_id, nombre, rut from proveedores",
     ("compras", "rubro_principal"): ("rubro_principal is no column: the tools add it. Select publicacion_id, objeto and articulos from compras, and the result brings rubro_principal_por_publicacion for the awards "
                                      "of several items without objeto. An outcome that is not an award has no lines: name it by objeto or articulos"),
@@ -229,7 +236,9 @@ _JOIN_HINT = ("do not join compras or compras_fts straight to v_adjudicaciones, 
 
 
 _MATCH_ALIAS = re.compile(rf"\b({'|'.join(PUBLIC_FTS)})\s+(?:as\s+)?(\w+)", re.I)
-_TOP_HINT = ("for the largest purchases of each year or buyer, rank with the ids and sums alone (publicacion_id, anio, moneda, sum(monto_sin_impuestos)), without texts or source_url, and "
+_TOP_HINT = ("the largest purchases of the whole State, by year and currency, are ready in the table mayores_compras: select anio, moneda, puesto, publicacion_id, fecha, total_sin_impuestos, inciso, que, empate_con, source_url "
+             "from mayores_compras where puesto <= 3 order by anio, moneda, puesto (of all the years: order by total_sin_impuestos desc within one moneda). "
+             "For those of each buyer, rank with the ids and sums alone (publicacion_id, anio, moneda, sum(monto_sin_impuestos)), without texts or source_url, and "
              "take those afterwards for the few ids kept; or one query for each year, with order by and limit. For one buyer or supplier, largest of rupe_buyer_awards and rupe_supplier_awards has them")
 
 
@@ -238,6 +247,8 @@ def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError
     join_hint = f"; {_JOIN_HINT}" if re.search(r"\bv_(adjudicaciones|lineas)\b", sql, re.I) else ""
     if re.search(r"\b(?:row_number|rank|dense_rank)\s*\(", sql, re.I):
         join_hint = f"; {_TOP_HINT}" + (join_hint if re.search(r"\b(?:from|join)\s+compras", sql, re.I) else "")
+    elif re.search(r"\bv_(adjudicaciones|lineas)\b", sql, re.I) and re.search(r"\border\s+by\b", sql, re.I) and "publicacion_id" in sql:
+        join_hint = f"; {_TOP_HINT}{join_hint}"
     if "interrupted" in low:
         return ToolError("timeout", f"query stopped after {timeout_s:g} s",
                          "filter by anio, inciso_norm or rut, or use compras_fts match instead of LIKE" + join_hint)
@@ -398,24 +409,216 @@ def _flagged_by_year(conn, sql: str, params) -> list[dict]:
 _AMOUNT_COLUMN = re.compile(r"(?:total|monto|importe|suma|(?:round\s*\(\s*)?sum\s*\(\s*(?:\w+\.)?monto)(?!.*(?:general|moneda|dudos|l[ií]neas|items|proveedor|compras|publicacion|cantidad))", re.I)
 
 
-def _ties(sql: str, columns: list, rows: list) -> list[dict]:
-    """Of a ranking of purchases: those of the same amount among the LARGEST of each currency. One of two equal ones was given as the only one."""
+_RANKS = re.compile(r"\b(?:row_number|rank|dense_rank|percent_rank|ntile)\s*\(", re.I)
+_RANK_ALIAS = re.compile(r"\s*(?:as\s+)?(\w+)", re.I)
+
+
+def _after_parenthesis(text: str, start: int) -> int:
+    """Where the parenthesis opened before `start` ends."""
+    depth = 1
+    while depth and start < len(text):
+        depth += {"(": 1, ")": -1}.get(text[start], 0)
+        start += 1
+    return start
+
+
+def _rank_aliases(plain: str) -> set | None:
+    """The names of the ranking columns of a statement without texts. None: one has no name, or a window that is not written in place."""
+    names = set()
+    for m in _RANKS.finditer(plain):
+        over = re.compile(r"\s*over\s*\(", re.I).match(plain, _after_parenthesis(plain, m.end()))
+        alias = _RANK_ALIAS.match(plain, _after_parenthesis(plain, over.end())) if over else None
+        if not alias or alias[1].lower() in _CLAUSES:
+            return None
+        names.add(alias[1].lower())
+    return names
+
+
+def _with_every_row(sql: str) -> tuple[str | None, bool]:
+    """The same query without its order, its outer LIMIT and its outer `where puesto <= 5`, and whether one of those two was there. None: what cuts it is somewhere else."""
+    flat = _outline(sql)
+    if end := re.search(r";\s*$", flat):
+        flat = flat[:end.start()]
+    if ";" in flat:
+        return None, True
+    if len(re.findall(r"\blimit\b", _unquoted(sql), re.I)) > len(re.findall(r"\blimit\b", flat, re.I)):
+        return None, True
+    cut = False
+    if limit := re.search(r"\blimit\b(.*)$", flat, re.I | re.S):
+        if not re.fullmatch(r"\s*\d+\s*", limit[1]):
+            return None, True
+        flat, cut = flat[:limit.start()], True
+    if order := re.search(r"\border\s+by\b(?!.*\border\s+by\b)(.*)$", flat, re.I | re.S):
+        if "?" in sql[order.start():order.end()]:
+            return None, True
+        flat = flat[:order.start()]
+    plain = _unquoted(sql)[:len(flat)]
+    if _RANKS.search(plain):
+        if (names := _rank_aliases(plain)) is None:
+            return None, True
+        if (where := re.search(r"\bwhere\s+(?:\w+\.)?(\w+)\s*(?:<=|<)\s*\d+\s*$", flat, re.I)) and where[1].lower() in names:
+            flat, cut = flat[:where.start()], True
+            plain = plain[:len(flat)]
+        if any(re.search(rf"\b{name}\s*(?:[<>=!]|between\b|in\b|is\b)|[<>=]\s*(?:\w+\.)?{name}\b", plain, re.I) for name in names):
+            return None, True
+    return sql[:len(flat)], cut
+
+
+def _over_every_row(conn, every: str, params, columns: list, then: str, values=()) -> list:
+    """Run `then` over the table `todas_las_filas`, with the rows of the query `every` and its columns named c0, c1, ..."""
+    head = f"with todas_las_filas({', '.join(f'c{n}' for n in range(len(columns)))}) as (\n{every}\n) "
+    return conn.execute(head + then.format(*values), params if params is not None else []).fetchmany(SQL_MAX_ROWS_HARD)
+
+
+_MORE_TIES = "Puede haber otras compras con el mismo monto que las de esta consulta, que no se pudieron buscar"
+
+
+def _ranked_columns(sql: str, columns: list) -> tuple[int, int, int | None] | None:
+    """Where the amount, the publication and the currency are, in a query of purchases."""
     amount = next((i for i, name in enumerate(columns) if _AMOUNT_COLUMN.match(name)), None)
-    if amount is None or "publicacion_id" not in columns or not re.search(r"\border\s+by\b.*\bdesc\b", _unquoted(sql), re.I | re.S):
-        return []
-    pid, currency = columns.index("publicacion_id"), columns.index("moneda") if "moneda" in columns else None
+    if amount is None or "publicacion_id" not in columns:
+        return None
+    return amount, columns.index("publicacion_id"), columns.index("moneda") if "moneda" in columns else None
+
+
+def _ties(conn, sql: str, params, columns: list, rows: list, more: bool) -> tuple[list[dict], str | None]:
+    """Of a ranking of purchases: those of the same amount among the largest of each currency, and a warning when there may be more. One of two equal ones was given as the only one, and
+    two of three when the limit left the third out: they are looked for in every row of the query, not in those returned."""
+    where = _ranked_columns(sql, columns)
+    if not where or not re.search(r"\border\s+by\b.*\bdesc\b", _unquoted(sql), re.I | re.S):
+        return [], None
+    amount, pid, currency = where
     found: dict = {}
     last: dict = {}
+    seen = set()
     for row in rows:
         if isinstance(row[amount], (int, float)) and row[amount]:
             key = row[currency] if currency is not None else None
             if row[amount] > last.get(key, row[amount]):          # in another order, by date: no ranking
-                return []
+                return [], None
             last[key] = row[amount]
-            ids = found.setdefault(row[currency] if currency is not None else None, {}).setdefault(round(row[amount], 2), [])
-            if row[pid] not in ids:
-                ids.append(row[pid])
-    return [{"moneda": m, "total": total, "publicaciones": ids} for m, totals in found.items() for total, ids in sorted(totals.items(), reverse=True)[:LARGEST] if len(ids) > 1]
+            if (row[pid], key) in seen:                           # one row for each supplier: the amount is not that of the purchase
+                return [], None
+            seen.add((row[pid], key))
+            found.setdefault(key, {}).setdefault(round(row[amount], 2), []).append(row[pid])
+    largest = {(key, total): ids for key, totals in found.items() for total, ids in sorted(totals.items(), reverse=True)[:TIED_AMOUNTS]}
+    if not largest:
+        return [], None
+    warning = None
+    try:
+        if re.search(r"\bmayores_compras\b", sql, re.I):        # its own rows end at the tenth place, and empate_con goes on
+            marks = _marks(ids := [i for same in largest.values() for i in same if isinstance(i, str)][:SQL_LIST_PURCHASES])
+            for key, total, own, others in conn.execute(f"select moneda, total_sin_impuestos, publicacion_id, empate_con from mayores_compras where publicacion_id in ({marks}) and empate_con is not null", ids).fetchall():
+                for place in ((key, round(total, 2)), (None, round(total, 2))):
+                    if own in largest.get(place, ()):
+                        largest[place] += [i for i in others.split(",") if i not in largest[place]]
+        else:
+            every, cut = _with_every_row(sql)
+            if every is None:
+                warning = _MORE_TIES
+            elif cut or more:
+                same = " or ".join(f"abs(c{amount} - ({total!r})) < 0.006" for total in sorted({total for _, total in largest}, reverse=True)[:2 * TIED_AMOUNTS])
+                money = f"c{currency}" if currency is not None else "null"
+                for own, total, key in _over_every_row(conn, every, params, columns, f"select c{pid}, c{amount}, {money} from todas_las_filas where {same}"):
+                    if (ids := largest.get((key, round(total, 2)))) is not None and own not in ids:
+                        ids.append(own)
+    except (sqlite3.Error, ValueError):        # no time or no space left
+        warning = _MORE_TIES
+    ties = [{"moneda": key, "total": total, "publicaciones": ids[:TIES]} | ({"publicaciones_total": len(ids)} if len(ids) > TIES else {}) for (key, total), ids in largest.items() if len(ids) > 1]
+    if warning:
+        for tie in ties:            # no list that looks whole
+            warning += f". Con {_n(round(tie['total']))} se ven al menos {', '.join(map(str, tie['publicaciones']))}"
+        return [], warning
+    return ties, None
+
+
+def _per_purchase(conn, sql: str, params, columns: list, rows: list, more: bool) -> tuple[list[dict], int]:
+    """When the rows are by supplier, each purchase added up and numbered by its amount, over every row of the query: an auction with seven winners was the largest, and no row said so.
+    Only when the sum of its rows is that of its award lines: otherwise the query leaves some out, or its amount is something else."""
+    where = _ranked_columns(sql, columns)
+    if not where or not re.search(r"\bv_adjudicaciones\b", sql, re.I):
+        return [], 0
+    amount, pid, currency = where
+    pairs = [(row[pid], row[currency] if currency is not None else None) for row in rows]
+    only = None if currency is not None else m[1] if (m := _ONE_CURRENCY.search(sql)) and _one_currency(sql) else ""
+    every, cut = _with_every_row(sql)
+    several = len(set(pairs)) < len(pairs) or (cut or more) and any(re.search(r"\b(?:proveedor_id|proveedor|rut)\b", group, re.I) for group in _GROUP_BY.findall(sql))       # the others may be after the limit
+    if not several or only == "" or every is None:
+        return [], 0
+    money = f"c{currency}" if currency is not None else f"'{only}'"
+    try:
+        found = [tuple(r) for r in _over_every_row(conn, every, params, columns, f"select c{pid}, {money}, sum(c{amount}), count(*) from todas_las_filas where c{amount} is not null group by 1, 2 order by abs(sum(c{amount})) desc, 1")]
+        if all(n == 1 for _, _, _, n in found):
+            return [], 0
+        places: dict = {}
+        for own, key, total, n in found:
+            places.setdefault(key, []).append((own, total, n))
+        first = {(own, key): (total, n) for key, each in places.items() for own, total, n in each[:PER_PURCHASE + 1]}
+        ids = list(dict.fromkeys(own for own, _ in first))[:SQL_LIST_PURCHASES]
+        sane = " and monto_dudoso = 0" if _filters_dubious(sql) else ""
+        exact = {(r["publicacion_id"], r["moneda"]): dict(r) for r in conn.execute(
+            f"select publicacion_id, moneda, round(sum(monto_sin_impuestos), 2) as total, count(distinct proveedor_id) as proveedores, max(es_venta) as venta from v_adjudicaciones where publicacion_id in ({_marks(ids)}){sane} group by publicacion_id, moneda", ids)}
+        known = {r["id"]: r for r in conn.execute(f"select id, fecha, source_url, substr(coalesce(objeto, articulos), 1, 160) as que from compras where id in ({_marks(ids)})", ids)}
+    except (sqlite3.Error, ValueError, TypeError):
+        return [], 0
+    out = []
+    for key in places:
+        each = [(own, exact.get((own, key)), *first[own, key]) for own, _, _ in places[key][:PER_PURCHASE + 1] if own in known]
+        if any(line is None or line["total"] is None or abs(line["total"] - total) > 0.51 * n for _, line, total, n in each):
+            return [], 0
+        for place, (own, line, _, _) in enumerate(sorted(each, key=lambda e: -abs(e[1]["total"]))[:PER_PURCHASE], 1):
+            same = [other for other, its, _, _ in each if other != own and its["total"] == line["total"]]
+            out.append({"puesto": place} | _cite({"publicacion_id": own, "fecha": known[own]["fecha"], "moneda": key, "total_sin_impuestos": line["total"], "proveedores": line["proveedores"],
+                                                  "que": known[own]["que"], "source_url": known[own]["source_url"]}) | ({"ingreso_del_estado": True} if line["venta"] else {}) | ({"empate_con": same} if same else {}))
+    return out, len(found)
+
+
+_INTENDENCIA_ALONE = re.compile(r"\binciso_norm\s*=\s*'(INTENDENCIA DE [A-Z ]+)'", re.I)
+_PEOPLE = "(PERSONAS FISICAS)"
+
+
+def _numbered_companies(columns: list, rows: list) -> tuple[list[dict], list[dict]]:
+    """A ranking of suppliers with the natural persons in one of its rows: the places of the others, without it, and that row apart. The companies after it were numbered one place too low."""
+    who = next((i for i in range(len(columns)) if any(isinstance(row[i], str) and norm(row[i]) == _PEOPLE for row in rows)), None)
+    amount = next((i for i, name in enumerate(columns) if _AMOUNT_COLUMN.match(name) and i != who), None)
+    if who is None or amount is None or "puesto" in columns or {"anio", "publicacion_id"} & set(columns):
+        return [], []
+    currency = columns.index("moneda") if "moneda" in columns else None
+    places, people, last, seen = [], [], {}, set()
+    for row in rows:
+        key = row[currency] if currency is not None else None
+        if not isinstance(row[amount], (int, float)) or row[amount] > last.get(key, row[amount]) or (row[who], key) in seen:
+            return [], []
+        last[key] = row[amount]
+        seen.add((row[who], key))
+        if norm(row[who] or "") == _PEOPLE:
+            people.append({name: value for name, value in zip(columns, row) if value is not None})
+        else:
+            places.append({"puesto": 1 + sum(p.get("moneda") == key for p in places), "quien": row[who], **({"moneda": key} if currency is not None else {}), "total": row[amount]})
+    return places[:SQL_LIST_PURCHASES], people
+
+
+_STATE_WORDS = frozenset("from v_adjudicaciones where and in between es_venta monto_dudoso moneda anio fecha is not null".split())
+
+
+def _largest_of_years(conn, sql: str, columns: list, rows: list) -> list[dict]:
+    """Beside the totals by year of the whole State, its largest purchases of those years: ranking them takes more space than there is."""
+    parts = _BY_GROUP.fullmatch(_outline(sql)) if "anio" in columns and _without_years(sql) else None
+    body = _unquoted(sql)[parts.start("body"):parts.end("body")].lower() if parts else ""
+    if "v_adjudicaciones" not in body or not re.search(r"\bes_venta\s*=\s*0\b", body) or set(re.findall(r"[a-z_]\w*", body)) - _STATE_WORDS:
+        return []
+    years = sorted({row[columns.index("anio")] for row in rows if isinstance(row[columns.index("anio")], int)})[-10:]
+    shown = {row[columns.index("moneda")] for row in rows} if "moneda" in columns else {m[1]} if (m := _ONE_CURRENCY.search(sql)) and m[1] else set()
+    shown = [m for m in ("UYU", "USD") if m in shown] or sorted(m for m in shown if m)[:2]
+    try:
+        found = [dict(r) for r in conn.execute("select anio, moneda, puesto, publicacion_id, fecha, total_sin_impuestos, inciso, substr(que, 1, 120) as que, lineas_dudosas, aviso_lineas_repetidas, empate_con, source_url "
+                                               f"from mayores_compras where puesto <= ? and anio in ({_marks(years)}) and moneda in ({_marks(shown)}) order by anio, moneda desc, puesto", [YEAR_LARGEST, *years, *shown])]
+    except sqlite3.Error:            # a copy made before that table existed, or no time left
+        return []
+    for row in found:
+        row["empate_con"] = row["empate_con"].split(",") if row["empate_con"] else None
+    found = [{k: v for k, v in _cite(row).items() if v is not None and k != "source_url" and (k, v) != ("lineas_dudosas", 0)} for row in found]
+    return _say_no_buyer([{"inciso": None} | row for row in found])
 
 
 # What is known of a purchase and no column says. Repeated lines are not marked: in most purchases they are separate lots (docs/bulk.md).
@@ -698,6 +901,12 @@ def _ids_without_link(sql: str, params, columns: list, rows: list) -> list[str]:
     return [*(i for i in dict.fromkeys(named) if i not in found), *(i for i, linked in found.items() if not linked)]
 
 
+def _ids_of_ties(ties: list[dict], warning: str | None, columns: list, rows: list) -> list[str]:
+    """Those of equal purchases that are in no row: nothing else gives their links."""
+    shown = {row[columns.index("publicacion_id")] for row in rows} if "publicacion_id" in columns else set()
+    return [i for tie in ties for i in tie["publicaciones"] if i not in shown]
+
+
 def _cite(row: dict) -> dict:
     """The row with its id, date and link in one text to be copied: an id was cited without its link, and one purchase with the date of another."""
     day = row.get("fecha") or row.get("fecha_publicacion")
@@ -833,9 +1042,29 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
                 notes.append("some of these purchases have several suppliers: take each name with its own amount from proveedores_por_publicacion (without taxes, every line of the purchase), "
                              "never one name with the amount of all" + (f". It is CUT: only the first {SQL_LIST_PURCHASES} purchases and {SUBLIST_MAX} rows were looked at" if len(several) > SUBLIST_MAX or len({row[columns.index("publicacion_id")] for row in rows}) > SQL_LIST_PURCHASES else ""))
         ids = list(dict.fromkeys(i for row in rows if isinstance(i := row[columns.index("publicacion_id")], str))) if "publicacion_id" in columns else []
-        if ties := _ties(sql, columns, rows):
+        per_purchase, purchases_total = _per_purchase(conn, sql, params, columns, rows, more)
+        ties, more_ties = ([], None) if per_purchase else _ties(conn, sql, params, columns, rows, more)
+        if ties:
             result["empates"] = ties
-            notes.append("empates: purchases of the same amount among the largest: an answer that gives one cites them all, each with its link")
+            notes.append("empates: purchases of the same amount among the largest, looked for in every row of the query, also those after its limit: an answer that gives one cites them all, each with its link (enlaces)")
+        if more_ties:
+            result["aviso_empates"] = f"{more_ties}."
+            notes.append("aviso_empates: there may be more ties than can be seen here: say so, and do not give a list of equal purchases as complete")
+        if per_purchase:
+            result["totales_por_publicacion"] = per_purchase
+            result["totales_por_publicacion_total"] = purchases_total
+            notes.append("totales_por_publicacion: the rows are by supplier, and a purchase with several is in several; here each purchase is added up over all its suppliers and numbered by its amount in its currency. 'The largest' is puesto 1 of this list, not the largest row"
+                         + (". Negative amounts are income of the state (sales, lettings, concessions): the largest is the one furthest from zero" if any(p["total_sin_impuestos"] < 0 for p in per_purchase) else "")
+                         + (f". The first {PER_PURCHASE} of each currency, of {purchases_total}" if purchases_total > len(per_purchase) else ""))
+        places, people = _numbered_companies(columns, rows)
+        if places and people:
+            result["puestos"], result["personas_fisicas"] = places, people
+            notes.append("puestos: the suppliers of this ranking with their place. The natural persons together (personas_fisicas) are no supplier and have no place: give them apart, after the list, and number the others as in puestos")
+        if state := _largest_of_years(conn, sql, columns, rows):
+            result["mayores_compras_por_anio"] = state
+            notes.append(f"mayores_compras_por_anio: the {YEAR_LARGEST} largest purchases of the whole State in each year and currency (pesos and dollars), with their cita: cite from here, without another query. The ten of each are in the table mayores_compras")
+        if figures and rows and (both := _INTENDENCIA_ALONE.search(sql)) and not re.search(r"\bunidad_(?:norm|ejecutora)\b", sql, re.I):
+            notes.append(f"this query takes in the Junta Departamental too, the legislature. For the Intendencia alone add unidad_norm = '{both[1]}'")
         if warned := {i: _WARNINGS[i] for row in rows for i in row if isinstance(i, str) and i in _WARNINGS}:
             result["avisos_por_publicacion"] = warned
             notes.append("avisos_por_publicacion: say it beside the amount of that purchase")
@@ -846,7 +1075,7 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             result["rubro_principal_por_publicacion"] = items
             notes.append("rubro_principal_por_publicacion: the item with most of the money of each purchase of several items and no objeto, and its share (rubro_principal_pct). Name the purchase by it: the text in the row may begin with a minor one"
                          + (f". Only the first {SQL_LIST_PURCHASES} purchases were looked at" if len(ids) > SQL_LIST_PURCHASES else ""))
-        if rows and (links := _links(conn, _ids_without_link(sql, params, columns, rows))):
+        if rows and (links := _links(conn, [*_ids_of_ties(ties, more_ties, columns, rows), *_ids_without_link(sql, params, columns, rows)])):
             result["enlaces"] = links
             notes.append("enlaces: the link of the publications that have none in their row, or that the query names: whoever cites one puts its link beside it")
         if rows and re.search(r"\bsum\s*\(", sql, re.I) and _one_currency(sql):
@@ -1046,21 +1275,37 @@ def _one_supplier(conn, proveedor_id, rut, name) -> dict:
     return found[0]
 
 
-def _buyer(conn, text: str, prefix: str = "") -> tuple[str, list, str | None]:
-    """The condition for a buyer, its parameters, and the name it was read as. Raises when nobody has that name: no rows would say that it bought nothing."""
+def _buyer(conn, text: str, prefix: str = "") -> tuple[str, list, str | None, list]:
+    """The condition for a buyer, its parameters, the name it was read as, and the units of similar name left out of every figure. Raises when nobody has that name: no rows would say that it bought nothing."""
     if not norm(text) or len(norm(text).split()) > SQL_MAX_WORDS:
         raise ToolError("invalid_arguments", f"buyer must have from 1 to {SQL_MAX_WORDS} words")
-    key = norm(text)
-    if conn.execute("select 1 from compras where inciso_norm = ? limit 1", (key,)).fetchone():
-        return f"{prefix}inciso_norm = ?", [key], key
-    cond, params, read_as = buyers.condition(conn, text, prefix)
+    cond, params, read_as, apart = buyers.condition(conn, text, prefix)
     if not cond:
         names = buyers.near(conn, text)
         raise ToolError("not_found", f"no buyer matches {text!r}",
                         (f"did you mean one of these? {'; '.join(names)}. " if names else "no buyer has a similar name. ")
                         + "Use words of the agency or unit name, e.g. 'intendencia de montevideo', or a usual acronym (UTE, OSE, ASSE, IMM). To look among the names: "
                         "select distinct inciso_norm, unidad_norm from compras where inciso_norm like '%WORD%' or unidad_norm like '%WORD%'", buyer_suggestions=names)
-    return cond, params, read_as
+    return cond, params, read_as, apart
+
+
+def _scope(read_as: str | None, apart: list) -> dict:
+    """Who the figures are of, in a sentence. A count with the Junta Departamental stood beside an amount of the Intendencia alone."""
+    if not read_as:
+        return {"buyer_scope": "Las cifras son de todas las unidades cuyo nombre tiene esas palabras, juntas. Para una sola, pedirla con su nombre completo"}
+    if not apart:
+        return {"buyer_read_as": read_as, "buyer_scope": f"Todas las cifras son de {read_as}, con todas las unidades que tenga"}
+    names = "; ".join(dict.fromkeys(unit for _, unit in apart))
+    return {"buyer_read_as": read_as, "buyer_scope": f"Todas las cifras son solo de {read_as}. No incluyen a {names}: aparte, en buyer_otras_unidades, con los mismos filtros ([]: no hay nada; null: no se pudo consultar)"}
+
+
+def _other_units(conn, apart: list, rest: str = "es_venta = 0", params=()) -> list[dict] | None:
+    """What those units bought with the same filters, by currency. Asked late: without time for it the rest of the answer stays."""
+    try:
+        return _rows(conn, f"select inciso, unidad_ejecutora, moneda, count(distinct publicacion_id) as publicaciones, {_TOTALS} from v_adjudicaciones where {buyers.in_pairs()} and {rest} "
+                           "group by inciso_norm, unidad_norm, moneda order by publicaciones desc limit 20", [json.dumps(apart), *params])
+    except (ToolError, sqlite3.Error):
+        return None
 
 
 _COVERAGE_NOTE = ("total_sin_impuestos is the sum of award lines without taxes, one per currency (never add currencies), without the state's own "
@@ -1098,7 +1343,7 @@ def _only_when_dubious(rows: list[dict]) -> list[dict]:
     return rows
 
 
-_SHORT = ("puesto", "publicacion_id", "cita", "empate_con", "enlaces_empate", "fecha", "numero", "numero_nota", "inciso", "comprador_nota", "moneda", "total_sin_impuestos", "lineas_dudosas", "total_sin_impuestos_sin_dudosas", "monto_lineas_dudosas", "rubro_principal", "rubro_principal_pct", "aviso_lineas_repetidas", "source_url")
+_SHORT = ("puesto", "publicacion_id", "cita", "empate_con", "enlaces_empate", "empates_total", "fecha", "numero", "numero_nota", "inciso", "comprador_nota", "moneda", "total_sin_impuestos", "lineas_dudosas", "total_sin_impuestos_sin_dudosas", "monto_lineas_dudosas", "rubro_principal", "rubro_principal_pct", "aviso_lineas_repetidas", "source_url")
 
 
 def _short(row: dict) -> dict:
@@ -1106,15 +1351,19 @@ def _short(row: dict) -> dict:
     return {k: row[k] for k in _SHORT if k in row} | {"que": (row["objeto"] or row["articulos"] or "")[:120] or None}
 
 
-def _purchases(conn, columns: str, cond: str, params, order: str, limit: int, ranked: bool = False) -> tuple[list[dict], list[dict], int]:
+def _purchases(conn, columns: str, cond: str, params, order: str, limit: int, ranked: bool = False, lines: tuple[str, list] | None = None) -> tuple[list[dict], list[dict], int]:
     """The first `limit` purchases in that order, the LARGEST of each currency whatever the limit, and how many there are. The lines of a big buyer are read once: it takes seconds.
     The largest go by the amount without implausible lines: a typing error is not the largest purchase. `puesto` is the place by that amount in its currency, and
-    `empate_con` the purchases of exactly the same one; in the first list only when it is `ranked` by amount."""
+    `empate_con` the purchases of exactly the same one, over all of them; in the first list only when it is `ranked` by amount. `lines`: the part of `cond` that is about lines and not about
+    which purchases, when finding them again is slow."""
     places = _rows(conn, f"""
-        select * from (select publicacion_id, moneda, total_sin_impuestos_sin_dudosas as t, count(*) over () as de, row_number() over (order by {order}) as n,
-                              row_number() over (partition by moneda order by total_sin_impuestos_sin_dudosas desc, fecha desc) as puesto
-                       from (select publicacion_id, fecha, moneda, {_TOTALS}, {_SANE} from v_adjudicaciones where {cond} group by publicacion_id, moneda))
-        where n <= ? or puesto <= ? order by n""", [*params, limit, LARGEST + TIES])
+        with p as materialized (
+          select publicacion_id, moneda, total_sin_impuestos_sin_dudosas as t, count(*) over () as de, row_number() over (order by {order}) as n,
+                 row_number() over (partition by moneda order by total_sin_impuestos_sin_dudosas desc, fecha desc, publicacion_id) as puesto
+          from (select publicacion_id, fecha, moneda, {_TOTALS}, {_SANE} from v_adjudicaciones where {cond} group by publicacion_id, moneda))
+        select * from p where n <= ? or puesto <= ?
+          or t <> 0 and (coalesce(moneda, ''), t) in (select coalesce(moneda, ''), t from p where puesto <= ? or n <= ?) order by n""", [*params, limit, LARGEST, LARGEST, limit if ranked else 0])
+    cond, params = lines or (cond, params)
     equal: dict = {}
     for p in sorted(places, key=lambda p: p["puesto"]):
         equal.setdefault((p["moneda"], p["t"]), []).append(p["publicacion_id"])
@@ -1130,11 +1379,12 @@ def _purchases(conn, columns: str, cond: str, params, order: str, limit: int, ra
                 row |= {k: item[k] for k in ("rubro_principal", "rubro_principal_pct")}
             found[row["publicacion_id"], row["moneda"]] = row
     _warn(_say_no_buyer(list(found.values())))
-    links = _links(conn, [i for p in shown if p["t"] and len(same := equal[p["moneda"], p["t"]]) > 1 for i in same])
+    links = _links(conn, [i for p in shown if (p["puesto"] <= LARGEST or ranked) and p["t"] and len(same := equal[p["moneda"], p["t"]]) > 1 for i in same])
 
     def placed(p):
-        ties = [i for i in equal[p["moneda"], p["t"]] if i != p["publicacion_id"]] if p["t"] else []
-        return {"puesto": p["puesto"]} | _cite(found[p["publicacion_id"], p["moneda"]]) | ({"empate_con": ties, "enlaces_empate": {i: links[i] for i in ties if i in links}} if ties else {})
+        every = [i for i in equal[p["moneda"], p["t"]] if i != p["publicacion_id"]] if p["t"] else []
+        ties = every[:TIES]
+        return {"puesto": p["puesto"]} | _cite(found[p["publicacion_id"], p["moneda"]]) | ({"empate_con": ties, "enlaces_empate": {i: links[i] for i in ties if i in links}} if ties else {}) | ({"empates_total": len(every)} if len(every) > TIES else {})
 
     largest = sorted((p for p in places if p["puesto"] <= LARGEST), key=lambda p: (p["moneda"] or "", p["puesto"]))
     # ordered with the flagged lines in: a purchase with one has its place only in `largest`
@@ -1338,8 +1588,8 @@ _NOTES = [
     "count by procedure say how many have none.",
     "anio and fecha are the publication date on the site, not the purchase date (fecha_compra) or the number's year (anio_compra).",
     "Buyers: inciso (agency) and unidad_ejecutora (unit). Filter with inciso_norm / unidad_norm: UPPERCASE without accents, e.g. "
-    "inciso_norm = 'INTENDENCIA DE MONTEVIDEO'. That agency also holds the unit JUNTA DEPARTAMENTAL DE MONTEVIDEO (the legislature): for the "
-    "Intendencia alone add unidad_norm = 'INTENDENCIA DE MONTEVIDEO'.",
+    "inciso_norm = 'INTENDENCIA DE MONTEVIDEO'. In SQL that agency also holds the unit JUNTA DEPARTAMENTAL DE MONTEVIDEO (the legislature): for the "
+    "Intendencia alone add unidad_norm = 'INTENDENCIA DE MONTEVIDEO'. The same with the other intendencias. The argument buyer of the tools ('IMM') is the Intendencia alone, and gives the Junta apart in buyer_otras_unidades.",
     "Before quoting a large total check outliers: the source has typing errors. In v_adjudicaciones monto_dudoso = 1 marks implausible "
     "lines: exclude them and say so. Two of 2023 may be real (UTE, gas oil, 'i409906' and 'i412640'): give their amount apart. It only catches the largest "
     "ones, so look at the biggest lines too: one sewerage contract of several years (OSE, 'i410825', UYU 30,266 million) is a third of 2024, and 14,407 million "
@@ -1359,6 +1609,7 @@ _NOTES = [
     "Extensions and renewals of a contract are publications of their own, in the yearly files only. original_id is the purchase they extend, "
     "known when that page was captured; otherwise nothing tells them from another purchase. Their lines are the extension alone, already in the totals: never "
     "add relaciones.monto.",
+    "mayores_compras has the ten largest purchases of each year and currency of the whole State (puesto, total_sin_impuestos without flagged lines, buyer, que, empate_con, source_url): read it, do not rank every line.",
     "participantes (offers that lost included) exists only for the pages: the files name the winners only.",
 ]
 
@@ -1439,8 +1690,10 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
         supplier = _one_supplier(conn, proveedor_id, rut, name)
         where, params = _dates(date_from, date_to, "fecha")
         where, params = ["proveedor_id = ?", "es_venta = 0", *where], [supplier["proveedor_id"], *params]
+        rest, rest_params = " and ".join(where), list(params)
+        read_as, apart = None, []
         if buyer:
-            sql, words, read_as = _buyer(conn, buyer)
+            sql, words, read_as, apart = _buyer(conn, buyer)
             where.append(sql)
             params += words
         cond = " and ".join(where)
@@ -1461,9 +1714,10 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
         coverage = _coverage(conn, (sql, words) if buyer else None, (date_from, date_to))
         distinct = _distinct(conn, cond, params)
         every = _every_year(years)
+        others = {"buyer_otras_unidades": _other_units(conn, apart, rest, rest_params)} if apart else {}
         said = _partial_awards([awards, largest], distinct, every)
         return {
-            "supplier": supplier, "rut_en_registro": None if supplier["en_rupe"] is None else bool(supplier["en_rupe"]), **none, **({"buyer_read_as": read_as} if buyer and read_as else {}),
+            "supplier": supplier, "rut_en_registro": None if supplier["en_rupe"] is None else bool(supplier["en_rupe"]), **none, **(_scope(read_as, apart) if buyer else {}), **others,
             "totals_all_years": every, "totals": _only_when_dubious(years), "lineas_dudosas_por_anio": flagged,
             **said,
             "buyers": buyers_, "buyers_total": buyers_total,
@@ -1480,7 +1734,7 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
         raise ToolError("invalid_arguments", "buyer must not be empty")
     conn = _guarded(db_path, SQL_TIMEOUT_SECONDS)
     try:
-        cond, params, read_as = _buyer(conn, buyer)
+        cond, params, read_as, apart = _buyer(conn, buyer)
         matched = _rows(conn, f"select inciso, unidad_ejecutora, count(*) publicaciones, count(*) over () as filas_en_total from compras where {cond} "
                               "group by inciso_norm, unidad_norm order by 3 desc limit 30", params)
         dates, dparams = _dates(date_from, date_to, "fecha")
@@ -1519,9 +1773,10 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
         coverage = _coverage(conn, (cond, params), (date_from, date_to))
         distinct = _distinct(conn, full, params2)
         every = _every_year(years)
+        others = {"buyer_otras_unidades": _other_units(conn, apart, " and ".join(["es_venta = 0", *dates]), dparams)} if apart else {}
         said = _partial_awards([first, largest], distinct, every)
         return {
-            "buyer_matches": matched, "buyer_matches_total": matched_total, **({"buyer_read_as": read_as} if read_as else {}),
+            "buyer_matches": matched, "buyer_matches_total": matched_total, **_scope(read_as, apart), **others,
             "totals_all_years": every, "totals": _only_when_dubious(years), "lineas_dudosas_por_anio": flagged,
             **({"aviso_proveedores": " ".join(few)} if few else {}), "proveedores_por_moneda": by_kind,
             "top_suppliers_by_currency": top, "suppliers_total_by_currency": suppliers_total, "natural_persons": people,
@@ -1548,15 +1803,30 @@ def _parts_of_a_search(groups: list[dict]) -> tuple[list[dict], list[dict]]:
     return by_state, _say_no_buyer(sorted(by_buyer, key=lambda b: (-b["n"], b["inciso"] or "")))
 
 
+_FOUND = ("puesto", "publicacion_id", "cita", "empate_con", "enlaces_empate", "empates_total", "inciso", "comprador_nota", "moneda", "total_sin_impuestos", "lineas_dudosas", "total_sin_impuestos_sin_dudosas", "rubro_principal", "aviso_lineas_repetidas", "que")
+
+
+def _largest_found(conn, source: str, cond: str, params, awarded: int) -> tuple[list[dict], str]:
+    """The largest purchases of a search over every match, and the sentence on them: 'the largest' were taken from a list by relevance. Asked last: it may use up the time."""
+    if not awarded:
+        return [], ""
+    if awarded <= SEARCH_LARGEST:
+        try:
+            found = _purchases(conn, "inciso", f"publicacion_id in (select p.id from {source} where {cond} and p.estado like 'adjudicada%') and es_venta = 0", params, "publicacion_id", 0, lines=("es_venta = 0", []))[1]
+            return [{k: row[k] for k in _FOUND if row.get(k) is not None} for row in found], (
+                f"largest: the {LARGEST} largest awards of each currency over every match, without taxes and without the state's sales: 'las mayores' are these, in the order of puesto, skipping none, and never the first of publications, which goes by relevance or date. "
+                "empate_con: purchases of the same amount, to be cited too. ")
+        except (ToolError, sqlite3.Error):        # no time or no temporary space left
+            pass
+    return [], ("largest is empty because these matches are too many to rank in time, not because there is none: do not say which are the largest from publications. Narrow the search (dates, subject), take largest of rupe_buyer_awards for one buyer, or for the whole State read the table mayores_compras. ")
+
+
 def search_publications(query: str = "", buyer: str | None = None, clase: str | None = None, estado: str | None = None,
                         date_from: str | None = None, date_to: str | None = None, limit: int = 20, *, db_path=None) -> dict:
     where, params = _dates(date_from, date_to, "p.fecha")
     conn = _guarded(db_path, SQL_TIMEOUT_SECONDS)
+    read_as, apart = None, []
     try:
-        if buyer:
-            sql, words, read_as = _buyer(conn, buyer, "p.")
-            where.append(sql)
-            params += words
         for column, value in (("p.clase", clase), ("p.estado", estado)):
             if value:
                 where.append(f"{column} = ?")
@@ -1570,6 +1840,11 @@ def search_publications(query: str = "", buyer: str | None = None, clase: str | 
             where.append("compras_fts match ?")
             params.append(query)
             order, snippet = "bm25(compras_fts, 4.0, 1.0, 1.0), p.fecha desc", "snippet(compras_fts, -1, '[', ']', ' … ', 14)"
+        rest, rest_params = " and ".join(where) or "1=1", list(params)
+        if buyer:
+            sql, words, read_as, apart = _buyer(conn, buyer, "p.")
+            where.append(sql)
+            params += words
         cond = " and ".join(where) or "1=1"
         try:
             groups = _rows(conn, f"select p.clase, p.estado, max(p.inciso) as inciso, max(p.unidad_ejecutora) as unidad_ejecutora, count(*) as n from {source} where {cond} group by p.clase, p.estado, p.inciso_norm, p.unidad_norm", params)
@@ -1600,8 +1875,12 @@ def search_publications(query: str = "", buyer: str | None = None, clase: str | 
             if mine:
                 currency = row["moneda"] if row["moneda"] in mine else max(mine, key=lambda m: mine[m]["rubros"])
                 row |= {k: mine[currency][k] for k in ("rubro_principal", "rubro_principal_pct")} | ({"rubro_principal_moneda": currency} if len(mine) > 1 else {})
-        return {"total": total, "total_adjudicadas": sum(row["n"] for row in by_state if (row["estado"] or "").startswith("adjudicada")), "total_por_estado": by_state, "total_por_comprador": by_buyer[:SEARCH_BUYERS], "compradores_total": len(by_buyer), "returned": len(found), **({"aviso_lista": _partial_list(total, "publicaciones en total")} if total > len(found) else {}), **({"buyer_read_as": read_as} if buyer and read_as else {}), "publications": [_cite(row) for row in found],
-                "note": f"{_TAX_NOTE}. total_sin_impuestos_por_moneda: the same purchase WITHOUT taxes, from its lines. Each row is one purchase: its date, subject, buyer, amounts and cita (id, date and link, to be copied) go together, never with those of another row. {_cut('publications', len(found), total, ', by relevance or date, not by amount: count with total, total_por_estado or total_por_comprador, not with the list')}{_cut('total_por_comprador', min(len(by_buyer), SEARCH_BUYERS), len(by_buyer), ' agencies, those with most publications first')}{_MAIN_NOTE}".rstrip(". "), "coverage": coverage}
+        awarded = sum(row["n"] for row in by_state if (row["estado"] or "").startswith("adjudicada"))
+        others = {"buyer_otras_unidades": _rows(conn, f"select p.inciso, p.unidad_ejecutora, count(*) as publicaciones from {source} where {rest} and {buyers.in_pairs('p.')} group by p.inciso_norm, p.unidad_norm order by 3 desc",
+                                                [*rest_params, json.dumps(apart)])} if apart else {}
+        largest, said = _largest_found(conn, source, cond, params, awarded)
+        return {"total": total, "total_adjudicadas": awarded, "total_por_estado": by_state, "total_por_comprador": by_buyer[:SEARCH_BUYERS], "compradores_total": len(by_buyer), "returned": len(found), **({"aviso_lista": _partial_list(total, "publicaciones en total")} if total > len(found) else {}), **(_scope(read_as, apart) if buyer else {}), **others, "largest": largest, "publications": [_cite(row) for row in found],
+                "note": f"{said}{_TAX_NOTE}. total_sin_impuestos_por_moneda: the same purchase WITHOUT taxes, from its lines. Each row is one purchase: its date, subject, buyer, amounts and cita (id, date and link, to be copied) go together, never with those of another row. {_cut('publications', len(found), total, ', by relevance or date, not by amount: count with total, total_por_estado or total_por_comprador, not with the list')}{_cut('total_por_comprador', min(len(by_buyer), SEARCH_BUYERS), len(by_buyer), ' agencies, those with most publications first')}{_MAIN_NOTE}".rstrip(". "), "coverage": coverage}
     finally:
         conn.close()
 
@@ -1745,8 +2024,8 @@ TOOLS: list[Tool] = [
          "largest awards. `limit` is suppliers per currency.",
          _obj({"buyer": _BUYER, "date_from": _FROM, "date_to": _TO, "limit": _LIMIT_P}, ["buyer"]), buyer_awards),
     Tool("rupe_search_publications",
-         "Full-text search over the object and items of calls and awards, with filters. Returns the exact total, its parts by status (total_por_estado) and by buyer (total_por_comprador), and a list by relevance with source_url. Many "
-         "purchases have no objeto, only articulos (what was bought). "
+         "Full-text search over the object and items of calls and awards, with filters. Returns the exact total, its parts by status (total_por_estado) and by buyer (total_por_comprador), the largest awards of each currency over every match (largest), and a list by relevance with source_url. Many "
+         "purchases have no objeto, only articulos (what was bought). For \"the largest\" use largest, not the list. "
          "Without query it lists the latest publications that pass the filters.",
          _obj({"query": {"type": "string", "description": "Words (all must appear), or an FTS5 expression with OR, NOT, prefix* or \"a phrase\"."},
                "buyer": _BUYER, "clase": {"type": "string", "enum": ["llamado", "resultado"], "description": "Call for offers, or outcome."},

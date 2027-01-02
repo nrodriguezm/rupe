@@ -71,13 +71,36 @@ def named(text: str) -> tuple[str, str] | None:
     return ALIASES.get(key)
 
 
-def condition(conn, text: str, prefix: str = "") -> tuple[str | None, list, str | None]:
-    """SQL for the buyers that `text` means (None: nobody), its parameters, and the name it was read as (None when it was a search by words).
+def _with_its_own_units(conn, column: str, name: str, prefix: str) -> tuple[str, list, list]:
+    """The condition for a buyer by its name, its parameters, and the units left out. An inciso 'INTENDENCIA DE X' holds the Junta Departamental too, the legislature: its counts were
+    given beside amounts of the Intendencia alone. The units of any other inciso (hospitals of ASSE, offices of a ministry) are part of it."""
+    if column == "inciso_norm" and name.startswith("INTENDENCIA DE "):
+        units = [tuple(r) for r in conn.execute("select distinct inciso_norm, unidad_norm from compras where inciso_norm = ? and unidad_norm is not null order by 2", (name,))]
+        if (name, name) in units:
+            return f"{prefix}inciso_norm = ? and {prefix}unidad_norm = ?", [name, name], [u for u in units if u[1] != name]
+    return f"{prefix}{column} = ?", [name], []
+
+
+def in_pairs(prefix: str = "") -> str:
+    """The condition for a JSON list of [inciso_norm, unidad_norm], one parameter."""
+    return f"({prefix}inciso_norm, {prefix}unidad_norm) in (select value ->> 0, value ->> 1 from json_each(?))"
+
+
+def condition(conn, text: str, prefix: str = "") -> tuple[str | None, list, str | None, list]:
+    """SQL for the buyers that `text` means (None: nobody), its parameters, the name it was read as (None when it was a search by words), and the units that it
+    leaves out, as (inciso_norm, unidad_norm): they are reported apart.
 
     The words are compared with the few hundred names, not with every award line: that takes longer than a query may."""
     if found := named(text):
         known = conn.execute(f"select 1 from compras where {found[0]} = ? limit 1", (found[1],)).fetchone()
-        return (f"{prefix}{found[0]} = ?" if known else None), [found[1]], found[1]
+        if not known:
+            return None, [found[1]], found[1], []
+        sql, params, apart = _with_its_own_units(conn, *found, prefix)
+        return sql, params, found[1], apart
+    whole = norm(text)
+    if conn.execute("select 1 from compras where inciso_norm = ? limit 1", (whole,)).fetchone():
+        sql, params, apart = _with_its_own_units(conn, "inciso_norm", whole, prefix)
+        return sql, params, whole, apart
     key = re.sub(r"\b[A-Z](?:\.[A-Z])+\b\.?", lambda m: m[0].replace(".", ""), norm(text))      # A.S.S.E.
     words = list(dict.fromkeys(_MARKS.sub(" ", key).split()))
 
@@ -90,8 +113,10 @@ def condition(conn, text: str, prefix: str = "") -> tuple[str | None, list, str 
     names = [tuple(r) for r in conn.execute("select distinct inciso_norm, unidad_norm from compras where inciso_norm is not null and unidad_norm is not null")]
     pairs = [(i, u) for i, u in names if words and all(means(w, i, u, " " + " ".join(_MARKS.sub(" ", f"{i} {u}").split()) + " ") for w in words)]
     if not pairs:
-        return None, [], None
-    return f"({prefix}inciso_norm, {prefix}unidad_norm) in (select value ->> 0, value ->> 1 from json_each(?))", [json.dumps(pairs)], None
+        return None, [], None, []
+    # 'facultad de ciencias' is a unit, and its words are in the names of two more
+    exact = [(i, u) for i, u in pairs if u == whole]
+    return in_pairs(prefix), [json.dumps(exact or pairs)], whole if exact else None, [p for p in pairs if p not in exact] if exact else []
 
 
 def near(conn, text: str, n: int = 6) -> list[str]:
