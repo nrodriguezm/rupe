@@ -33,16 +33,17 @@ to look for the name; `proveedores_por_publicacion`, when a query by purchase sh
 Also: `ruts_omitidos`, how many RUTs were taken out of rows where they stood beside the name of another supplier (`max(proveedor), max(rut)` takes each from its own row: a natural person's name came out beside a company's RUT);
 `ruts_de_la_consulta`, how many RUTs the query names, and how many of them have rows, have none or are in no table; `otras_monedas`, when a query keeps one currency: the purchases in the others with the same filters, and the largest of each; `sin_comprador`, the purchases of the result whose `inciso` is null; and
 `totales_por_publicacion`, when the rows are by supplier: each purchase added up and numbered by amount; `puestos` and `personas_fisicas`, when one row of a ranking of suppliers is the natural persons together: the places
-without it; `mayores_compras_por_anio`, beside a total by year of the whole state: its three largest purchases of each year; `aviso_empates`, when equal purchases beyond the rows could not be looked for; and
+without it; `mayores_compras_por_anio`, beside a total by year of the whole state: its three largest purchases of each year, and `mayores_compras_frase`, the largest of every year and currency in lines to be copied together; `aviso_empates`, when equal purchases beyond the rows could not be looked for; and
 `rubro_principal_por_publicacion`, when the query shows one description, or the list, for a purchase of several items and no `objeto`.
 `rubro_principal`, with its share `rubro_principal_pct`, is the item with most of the money of a purchase, implausible lines apart; the tools give it in every list of purchases. A row whose `inciso` is null has `comprador_nota`.
 
-Sentences and numbers made to be copied: `aviso_lista` when a list is cut ("Hay 58 compras en total (49 en pesos, 18 en dólares; 9 compras están en las dos monedas); esta lista no es completa."), also in each row of
+Sentences and numbers made to be copied: `aviso_lista` when a list is cut ("Esta lista no es completa: hay 58 compras distintas en total (49 en pesos, 18 en dólares; 9 compras están en las dos monedas)."), the first field of the result, also in each row of
 `totals_all_years` for its currency, and never with the number of rows returned, because the answer may show fewer; `aviso_proveedores`, from the `frase` of each currency in `proveedores_por_moneda`, with the count and the total of companies and of natural persons apart;
 `cita` in every row of a purchase, its id, date and link in one text (`enlaces` in a SQL result: the link of the publications whose row has none, or that the query names; `enlaces_empate` beside `empate_con`); `puesto`, the place of a row in its currency,
 in `top_suppliers_by_currency`, `largest` and `largest_awards`; `empate_con`, the purchases of exactly the same amount (`empates` in a SQL result ordered by amount), over all the purchases and not only those returned; `lineas_dudosas_por_anio`, the flagged lines of each year over all the
 currencies, in the tools of awards and beside a SQL result by year; `aviso_lineas_repetidas` (`avisos_por_publicacion` in SQL) beside `i410825`, the purchase whose lines are half repeated; and the coverage in one sentence, gaps
-included: `coverage.frase` in the tools, `cobertura` in a SQL result, with the years that the query takes in.
+included: `coverage.frase` in the tools, `cobertura` in a SQL result, with the years that the query takes in. `total_por_comprador_frase` of a search: its largest agencies and the others together, which add up to the total. A list by
+agency, unit or buyer that is cut ends with such a row (`es_resto`); the suppliers of an agency that are not listed are in `top_suppliers_resto`.
 
 When the words of `buyer` are in the names of several agencies, `coverage.ultimo_resultado_por_comprador` has the last outcome of each.
 
@@ -81,10 +82,13 @@ Every tool reads both sources, each publication once. Totals are `total_sin_impu
 | 2022 | every outcome: 103,683 | none |
 | 2023 | 101,737 outcomes; **none from 10 to 31 October**, which the file lacks | none |
 | 2024, 2025 | every outcome: 134,916 and 110,063 | only purchases with a published call: 30,861 and 30,648 outcomes |
-| 2026 and later | none yet | purchases with a call, and every outcome (without extensions), each until the date in `recoleccion` |
+| 2026 and later | none yet | purchases with a call, and every outcome (without extensions), each list until the day that `recoleccion_tramos` says |
 
 **Totals of 2026 are partial and cannot be compared with other years, not even month by month:** the collector is still filling it, extensions are missing, and each buyer has its own
-last outcome (`coverage.ultimo_resultado_del_comprador`). `coverage.anios_parciales`, and `anios_parciales` in a SQL result, have a phrase for each such year, made from the table `recoleccion`. Totals of 2023 are a minimum. The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
+last outcome (`coverage.ultimo_resultado_del_comprador`). `coverage.anios_parciales`, and `anios_parciales` in a SQL result, have a phrase for each such year, calls and outcomes apart.
+"Complete until" is the last day of the unbroken run of days since 1 January whose list of outcomes the collector read after the day ended, with every page of them fetched and loaded (`recoleccion_tramos`; `resultados_hasta`, and `resultados_completos_hasta` for all the years).
+Later outcomes are only those of purchases with a call, or of a day read apart: `ultimo_resultado` is the latest loaded, not the end of what is complete. `completitud_estimada`, and the table `cobertura_mensual`, compare the count of each month with that of the last whole year: an estimate of
+what is loaded, which decides nothing. When both lists reach 31 December the phrase becomes "2026 completo según las listas del sitio, sin ampliaciones y con las primeras 100 líneas de cada compra". `no_incluye`: what the collector never brings (extensions, later corrections of an award, lines after number 100). Totals of 2023 are a minimum. The tools that add up or search say so in `coverage.aviso`. Details: [bulk.md](bulk.md).
 
 ## The RUPE register
 

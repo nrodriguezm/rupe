@@ -235,19 +235,23 @@ def parse(conn, raw, workers: int, year: int | None = None, limit: int | None = 
 # ---------------------------------------------------------------- commands
 
 def _run(args, stages) -> int:
-    from rupe.jobs import recoleccion
+    from rupe.jobs import cobertura, recoleccion
     from rupe.jobs import suppliers as suppliers_job
 
     conn, raw = db.connect(), args.raw
     calls = {
-        "scan": lambda: scan(conn, raw, args.workers) | {"collected": recoleccion.update(conn, settings.DATA_DIR / "collector.db")},
+        "scan": lambda: scan(conn, raw, args.workers),
         "parse": lambda: parse(conn, raw, args.workers, args.year, args.limit, args.force),
         "suppliers": lambda: suppliers_job.build(conn),
     }
+    collected = recoleccion.read(settings.DATA_DIR / "collector.db")         # before the files are listed: the coverage may say less than there is, never more
     for stage in stages:
         started = time.monotonic()
         with db.pipeline_run(conn, stage) as metrics:
             metrics.update(calls[stage]())
+            if stage == "suppliers" and collected and not (args.year or args.limit):          # every page is in `compras`
+                metrics["collected"] = recoleccion.write(conn, collected)
+                cobertura.build(conn)
             metrics["seconds"] = round(time.monotonic() - started, 1)
         print(json.dumps({"stage": stage, **metrics}, ensure_ascii=False), flush=True)
     conn.close()

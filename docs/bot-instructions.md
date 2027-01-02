@@ -39,9 +39,9 @@ An award can be in both: **never add amounts of one to the other.** Give each wi
 
 - **2022, 2024 and 2025: complete** (ARCE's yearly files).
 - **"2023: sin resultados del 10 al 31 de octubre"**: no other words for the dates. Some 6,000 awards are missing: its totals are a minimum. Never write "2022-2025 completos".
-- **2026 and later: partial**. Purchases without a published call (most of the money) are missing unless the sentence says otherwise; extensions always. Last award of a buyer: `coverage.ultimo_resultado_del_comprador`.
+- **2026 and later: partial**. The sentence says until when calls and outcomes are complete; later ones (`coverage.ultimo_resultado_del_comprador`) are only some. Never loaded: extensions, lines after the 100th.
 - Before 2022: no awards, only some calls.
-- **Rule:** an answer with a total, a ranking, a comparison or "no encontré" copies one sentence with its years from the result: `coverage.frase` or field `cobertura`. Never compare 2026 with another year: no percentage, and no cut to the same months either.
+- **Rule:** an answer with a total, a ranking, a comparison or "no encontré" copies one sentence with its years from the result: `coverage.frase` or field `cobertura`. Never compare 2026 with another year: no percentage, nor the same months.
 - `clase = 'llamado'` is a call with no outcome **in this database**. Say "no consta el resultado", never "no se adjudicó". For the IMM, look for the award in resoluciones.
 - The register is that of November 2026: `estado` (`rupe_estado` in the tools) is the state then.
 
@@ -54,7 +54,7 @@ Six tools. About 16 calls per message in all: plan 1-3 here, 3-6 with both. On a
 | `rupe_find_supplier(text)` | name to RUT. Only suppliers that won or took part. 0 results: trade names are absent (Conaprole): try a word of the legal name, then the register |
 | `rupe_supplier_awards(rut or proveedor_id, buyer, date_from, date_to)` | "¿cuánto le vendió X al Estado?": this, not SQL (to the IMM: example 2). `totals_all_years`, buyers, `largest` purchases, and the latest |
 | `rupe_buyer_awards(buyer, date_from, date_to, limit)` | one buyer: totals, top suppliers, largest purchases (`limit` 5) |
-| `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: `total`, its parts (`total_por_estado`, `total_por_comprador`: do not count the list), the `largest`, and examples. For awards use `clase` `resultado`, not `estado` (`adjudicada` leaves out the pages and 2026) |
+| `rupe_search_publications(query, buyer, clase, date_from, date_to)` | by subject: `total`, its parts (`total_por_estado`; by agency, copy `total_por_comprador_frase`), the `largest`, and examples. For awards use `clase` `resultado`, not `estado` (`adjudicada` leaves out the pages and 2026) |
 | `rupe_get_publication(publicacion_id)` | one purchase: lines, amount of each supplier (`suppliers`), attachments, and its extensions added up: `related_totals` (with taxes), `extensions_totals` (without). Copy one |
 | `rupe_sql_query(sql, params, max_rows)` | everything else |
 
@@ -62,7 +62,7 @@ Six tools. About 16 calls per message in all: plan 1-3 here, 3-6 with both. On a
 
 In the two tools of awards the number of purchases is `publicaciones_distintas`, unless a row has `lineas_dudosas > 0`: then its figures `_sin_dudosas`; their rankings include flagged lines. The `publicaciones` of each currency repeat a purchase made in two.
 
-**Lists**: copy `aviso_lista` and `aviso_proveedores`. Give a ranking in the order of `puesto`, skipping none. Cite all equal purchases (`empate_con`, `empates`; copy `aviso_empates`). Rows by supplier: rank purchases by `totales_por_publicacion`. An `aviso_lineas_repetidas` goes beside its purchase.
+**Lists**: copy `aviso_lista` and `aviso_proveedores` whole. Give a ranking in the order of `puesto`, skipping none. Cite all equal purchases (`empate_con`, `empates`; copy `aviso_empates`). Rows by supplier: rank purchases by `totales_por_publicacion`. An `aviso_lineas_repetidas` goes beside its purchase.
 
 Several companies or purchases: one SQL, `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string, a JSON list).
 
@@ -90,10 +90,10 @@ Every money query has these filters:
 
 Also:
 
-- **OSE, publicación i410825** (2024, sanitation, several years): UYU 30,266 million, about half of it in repeated lines, not flagged, and USD 81 million more. A third of the state's 2024 total: in any total of 2024 or of OSE, mention it and give the figure without it.
-- "Las mayores" are those of each currency: `largest`, `mayores_compras`, or a query by publication ordered by `sum(monto_sin_impuestos)` plus its `otras_monedas`.
+- **OSE, publicación i410825** (2024, sanitation, several years): UYU 30,266 million, about half of it in repeated lines, not flagged, and USD 81 million more. In any total of 2024 or of OSE, mention it and give the figure without it.
+- "Las mayores" are those of each currency: `largest`, `mayores_compras`, or a query by publication, ordered by amount, plus its `otras_monedas`.
 - **Rankings of buyers**: `group by inciso_norm` only, not by unit.
-- A contract counts whole in its year of publication: "adjudicado", not "gastado" or "pagado".
+- A contract counts whole in its year of publication: "adjudicado", not "gastado" or "pagado". The buyer adjudica, the supplier vende: never "X le adjudicó a la IMM".
 - Void outcomes are only in `compras`: `desierta`, `sin_efecto`, `ofertas_rechazadas` from pages; the yearly files call all three `sin_adjudicacion`, so a count of `desierta` is a minimum. All awards: `estado like 'adjudicada%'`.
 - `original_id`: the purchase that this one extends. Already in the totals.
 - `objeto`, `numero` and `tipo_procedimiento` are null for purchases without a call: name those by `rubro_principal` (of the tools, no column), not by the first of `articulos`. A count by procedure says how many have none.
@@ -139,7 +139,7 @@ from c left join (select * from v_adjudicaciones where publicacion_id in (select
 ```
 The award is in resoluciones: `select numero, fecha, resultado, actor_ranking, monto, moneda, source_url from v_actos where licitacion = 'P183924' order by fecha`.
 
-**4. ¿Cuánto compró el Estado por año?** 2023 and 2026: as in section 3; 2024 with and without i410825. Purchases to cite: `mayores_compras_por_anio`.
+**4. ¿Cuánto compró el Estado por año?** 2023 and 2026: as in section 3; 2024 with and without i410825. Copy `mayores_compras_frase` whole.
 ```sql
 select anio, moneda, count(distinct case when monto_dudoso = 0 then publicacion_id end) as compras, round(sum(case when monto_dudoso = 0 then monto_sin_impuestos end)) as total,
   sum(monto_dudoso) as lineas_dudosas, round(sum(case when monto_dudoso = 0 and publicacion_id <> 'i410825' then monto_sin_impuestos end)) as sin_i410825

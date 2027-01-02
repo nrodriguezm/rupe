@@ -565,26 +565,6 @@ def test_the_largest_can_be_cited_without_another_call(database):
         assert result["awards_returned"] == len(result.get("largest_awards", result["awards"] if "awards" in result else [])) <= result["awards_total"] and result["totals_all_years"]
 
 
-def test_partial_years_say_how_far_the_collector_got(database):
-    def phrase(**read):
-        database.execute("delete from recoleccion")
-        database.executemany("insert into recoleccion values (?,?,?,'2026-07-01T00:00:00Z')", [(k, *v) for k, v in read.items()])
-        database.commit()
-        found = core.call_tool("rupe_sql_query", {"sql": "select count(*) from compras where anio = 2026"})
-        tool = core.call_tool("rupe_buyer_awards", {"buyer": "prueba"})["coverage"]
-        if read:
-            assert tool["anios_parciales"][0]["frase"] in tool["aviso"] and found["anios_parciales"] == [tool["anios_parciales"][0]["frase"]]
-        return found.get("anios_parciales")
-
-    assert phrase() is None
-    assert phrase(llamados=("2026-04-01", "2026-06-10")) == ["2026 es parcial: solo compras con llamado publicado, hasta el 10 de junio"]
-    assert phrase(llamados=("2026-04-01", "2026-06-10"), resultados=("2026-01-01", "2026-02-03")) == [
-        "2026 es parcial: todos los resultados hasta el 3 de febrero (sin ampliaciones); después, solo compras con llamado publicado, hasta el 10 de junio"]
-    assert phrase(llamados=("2026-04-01", "2027-01-01"), resultados=("2026-01-01", "2027-01-01")) == ["2026 es parcial: resultados publicados hasta el 31 de diciembre, faltan las ampliaciones"]
-    assert "anios_parciales" not in core.call_tool("rupe_sql_query", {"sql": "select count(*) from compras where anio = 2024"})
-    assert "anios_parciales" in core.call_tool("rupe_sql_query", {"sql": "select anio, count(*) from compras group by 1"})
-
-
 def test_a_ranking_is_numbered_and_equal_purchases_name_each_other(database):
     """The fifth supplier was skipped, and one of two equally large purchases was given as the largest."""
     _many(database, 8)
@@ -621,12 +601,12 @@ def test_equal_purchases_of_a_query(database):
 def test_a_cut_list_has_a_sentence_to_copy(database):
     _many(database, 25)
     supplier = call_tool("rupe_supplier_awards", {"rut": RUT, "limit": 3, "date_from": "2025-01-01", "date_to": "2025-12-31"})
-    assert supplier["aviso_lista"] == "Hay 25 compras en total (24 en pesos, 1 en dólares); esta lista no es completa."
-    assert {t["moneda"]: t.get("aviso_lista") for t in supplier["totals_all_years"]} == {"USD": None, "UYU": "Hay 24 compras en pesos (UYU); esta lista no es completa."}
+    assert supplier["aviso_lista"] == "Esta lista no es completa: hay 25 compras distintas en total (24 en pesos, 1 en dólares)."
+    assert {t["moneda"]: t.get("aviso_lista") for t in supplier["totals_all_years"]} == {"USD": None, "UYU": "Esta lista no es completa: hay 24 compras en pesos (UYU)."}
     assert supplier["awards_total"] == 25 and supplier["awards_total_por_moneda"] == {"USD": 1, "UYU": 24} and "no es la cantidad de ninguna moneda" in supplier["awards_total_nota"]
     assert "aviso_lista" not in call_tool("rupe_supplier_awards", {"rut": RUT, "limit": 100})
     buyer = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "limit": 1})
-    assert buyer["aviso_lista"].startswith("Hay 2") and "aviso_proveedores" not in buyer
+    assert buyer["aviso_lista"].startswith("Esta lista no es completa: hay 2") and list(buyer)[0] == list(supplier)[0] == "aviso_lista" and "aviso_proveedores" not in buyer
     seller = database.execute("select id from proveedores where nombre = 'FAKE IMPORTS INC'").fetchone()[0]
     database.execute("update adjudicaciones set proveedor_id = ? where publicacion_id = '800003'", (seller,))
     database.execute("update adjudicaciones set precio_unitario = 5e9 where publicacion_id = '800002'")
@@ -634,8 +614,8 @@ def test_a_cut_list_has_a_sentence_to_copy(database):
     buyer = call_tool("rupe_buyer_awards", {"buyer": "intendencia de prueba", "limit": 1})
     assert buyer["aviso_proveedores"].startswith("En pesos (UYU), 2 empresas y organismos por ") and buyer["aviso_proveedores"].endswith(", sin impuestos y sin las líneas dudosas; esta lista no es completa.")
     search = call_tool("rupe_search_publications", {"buyer": "intendencia de prueba", "limit": 5})
-    assert search["aviso_lista"] == f"Hay {search['total']} publicaciones en total; esta lista no es completa."
-    assert core._partial_list(8742) == "Hay 8.742 compras; esta lista no es completa."
+    assert search["aviso_lista"] == f"Esta lista no es completa: hay {search['total']} publicaciones en total." and list(search)[0] == "aviso_lista"
+    assert core._partial_list(8742) == "Esta lista no es completa: hay 8.742 compras."
 
 
 def test_companies_and_natural_persons_are_apart_in_one_sentence(database):
@@ -717,7 +697,7 @@ def test_the_coverage_is_one_sentence_with_its_gap(database):
     for year, gaps in ((2022, None), (2023, '[["2023-10-10", "2023-10-31"]]'), (2024, "[]"), (2025, None)):
         database.execute(f"insert into ocds_archivos (anio, tipo, huecos{''.join(', ' + c for c in required)}) values (?, 'zip', ?{', ?' * len(required)})", (year, gaps, *[f"{c}{year}" for c in required]))
     database.commit()
-    gap, partial = "2023: sin resultados del 10 al 31 de octubre (sus totales son un mínimo)", "2026 es parcial: solo compras con llamado publicado, hasta el 10 de junio"
+    gap, partial = "2023: sin resultados del 10 al 31 de octubre (sus totales son un mínimo)", "2026 es parcial, en curso: llamados hasta el 10 de junio y resultados incompletos en todos los meses (hay algunos hasta el 21 de marzo)"
     whole = f"Cobertura: 2022, 2024 y 2025 completos; {gap}; {partial}."
     assert call_tool("rupe_buyer_awards", {"buyer": "prueba"})["coverage"]["frase"] == whole
     assert call_tool("rupe_buyer_awards", {"buyer": "prueba", "date_from": "2023-01-01", "date_to": "2024-05-01"})["coverage"]["frase"] == f"Cobertura: 2024 completo; {gap}."

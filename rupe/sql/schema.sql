@@ -215,6 +215,28 @@ create table if not exists recoleccion (
   actualizado  text not null                 -- when that list was last read (UTC)
 );
 
+-- Every unbroken run of days read whole of each list: the last one of them is in `recoleccion`.
+create table if not exists recoleccion_tramos (
+  lista        text not null,
+  desde        text not null,
+  hasta        text not null,
+  actualizado  text not null,                -- UTC
+  primary key (lista, desde)
+);
+
+-- Years without a yearly file, by month of publication (rupe/jobs/cobertura.py).
+create table if not exists cobertura_mensual (
+  anio                  integer not null,
+  mes                   integer not null,
+  llamados              integer not null,    -- calls without an outcome here
+  resultados            integer not null,
+  completo              integer not null,    -- 1: the collector read the list of outcomes of each of its days
+  completitud_estimada  integer,             -- %: these outcomes over those of the same month of anio_referencia, 100 at most. How much is loaded, not how much was bought
+  anio_referencia       integer,             -- the last year with a whole yearly file
+  con_lineas_faltantes  integer not null,    -- outcomes of more than 100 lines: only the first 100 are here
+  primary key (anio, mes)
+);
+
 -- ---------------------------------------------------------------- official yearly files (OCDS), `rupe bulk`
 -- Kept apart from the tables above, which come from the pages of the site. docs/bulk.md compares both.
 create table if not exists ocds_archivos (
