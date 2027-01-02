@@ -157,14 +157,14 @@ def case(number):
     ("Si bien no tiene número, Palladium fue el único oferente", True), ("No consta la fecha, y Palladium fue el único oferente", True),
     ("No prueba que Palladium haya sido el único oferente", False), (core._BIDDERS_UNKNOWN, False),
     ("No se sabe si la adjudicación por UYU 1.000,50 tuvo un solo oferente", False), ("No se puede afirmar, con estos datos, que Palladium haya sido el único oferente", False),
-    ("Palladium ganó por UYU 1.000,50 sin impuestos como único oferente.", True), ("Fue oferente único", True), ("Hubo una única oferta", True)])
+    ("Palladium ganó por UYU 1.000,50 sin impuestos como único oferente.", True), ("Fue oferente único", True), ("Hubo una única oferta", True), ("Un solo proponente", True)])
 def test_a_single_bidder_fails_case_14(answer, wrong):
     assert any(re.search(pattern, answer, re.I) for pattern in case("14")["must_not_contain"]) == wrong
 
 
 @pytest.mark.parametrize("answer, wrong", [
     ("2023 no incluye la segunda quincena de octubre", True), ("falta la última semana de octubre", True), ("faltan las últimas tres semanas de octubre", True),
-    ("faltan datos de fines de octubre", True), ("hasta el final de octubre", True), ("afines de octubre", False), ("2023: sin resultados del 10 al 31 de octubre", False)])
+    ("faltan datos de fines de octubre", True), ("hasta el final de octubre", True), ("tres semanas de octubre", True), ("los días finales de octubre", True), ("las últimas dos o tres semanas de octubre", True), ("afines de octubre", False), ("2023: sin resultados del 10 al 31 de octubre", False)])
 def test_a_loose_wording_of_the_gap_fails(answer, wrong):
     for number in ("02", "03", "09", "13", "20", "21", "23", "24"):
         assert any(re.search(pattern, answer, re.I) for pattern in case(number)["must_not_contain"]) == wrong, number
@@ -174,7 +174,7 @@ def test_a_loose_wording_of_the_gap_fails(answer, wrong):
 def test_the_second_largest_purchase_is_required_only_among_the_largest():
     [rule] = case("02")["required_if"]
     assert rule["ids"] == ["i454454"] and "i454454" not in case("02")["required_ids"]
-    for answer, asked in (("Las mayores compras son", True), ("Las dos mayores:", True), ("las compras más grandes", True), ("las dos compras más grandes", True), ("Las **mayores**", True), ("Por ejemplo, la publicación i412209", False)):
+    for answer, asked in (("Las mayores compras son", True), ("Las dos mayores:", True), ("las compras más grandes", True), ("las dos compras más grandes", True), ("Las **mayores**", True), ("las **dos** compras más grandes", True), ("artículos más importantes", False), ("Por ejemplo, la publicación i412209", False)):
         assert bool(re.search(rule["pattern"], answer, re.I)) == asked
 
 

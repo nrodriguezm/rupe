@@ -69,7 +69,7 @@ def mask_address(text: str, known: frozenset = frozenset()) -> str:
     """A C.I. written as one anywhere in an address, and a known number. Ids of 7 digits stay unless written as a C.I."""
     def one(m):
         d = re.sub(r"\D", "", m[0])
-        return MASK if d in known and (len(d) == 8 or not m[0].isdigit()) else m[0]
+        return MASK if d in known and (len(d) == 8 or not m[0].isdigit()) or re.search(r"[.\s]", m[0]) and d in _bodies(known) else m[0]
 
     return _IN_ADDRESS.sub(one, mask_text(text))
 

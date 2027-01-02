@@ -143,5 +143,5 @@ Also:
 - Limits: 10 s and 20,000 characters per query, 60 columns, 200 KB per value, a million characters per result (200,000 over HTTP), 300 MB of memory, three tools at a time.
 - From the shell (`rupe sql`, `rupe tool`) and over stdio the full database is used: barrier 2 applies, and 3 only with `RUPE_MASK_CI=1`. There `rupe_sql_query` can read the RUTs of
   possible natural persons; the other tools do not give them.
-- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers, RUT included, are not.
+- `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers, RUT included, and the locality of their row of the register are not.
 - Contact names, e-mails and phones on the pages and in the files are not extracted; the register's fiscal address is not loaded.

@@ -35,7 +35,7 @@ def _quoted(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-_RUT_IN_TEXT = re.compile(r"(?<!\d)\d(?:[ ./-]?\d){10,11}(?!\d)")           # 11 digits: one that lost its leading zero
+_RUT_IN_TEXT = re.compile(r"(?<!\d)\d(?:[ ./_-]?\d){10,11}(?!\d)")           # 11 digits: one that lost its leading zero
 _PIECES = re.compile(r"[^\W_]+")
 _FIVE_DIGITS = re.compile(r"(?:\d\D*){5}")
 
@@ -104,9 +104,9 @@ def _redact(conn, known: frozenset, hidden: frozenset = frozenset(), others: fro
 
     for name, mask in (("rupe_mask", privacy.mask_text), ("rupe_mask_name", privacy.mask_name), ("rupe_mask_address", privacy.mask_address)):
         conn.create_function(name, 1, lambda v, mask=mask: mask(ruts(v), known) if isinstance(v, str) else v, deterministic=True)
-    conn.create_function("rupe_is_known", 1, lambda v: (digits := re.sub(r"\D", "", v or "")) in known or digits in hidden or _plain(v or "") in others, deterministic=True)
+    conn.create_function("rupe_is_known", 1, lambda v: re.sub(r"\D", "", v or "") in known or _plain(v or "") in others or ruts(v or "") != (v or ""), deterministic=True)
     # An id of a supplier that is also the number of a person: hidden, and the row stays (the ids must remain different)
-    changed = conn.execute("update proveedores set doc = 'oculto-' || id where tipo_doc <> 'RUT' and rupe_is_known(doc)").rowcount
+    changed = conn.execute("update proveedores set doc = 'oculto-' || id where (tipo_doc <> 'RUT' or rut is null) and doc not like 'oculto-%' and rupe_is_known(doc)").rowcount
     for table in sorted(core.PUBLIC_TABLES):
         for _, column, kind, *_ in conn.execute(f"pragma table_info({_quoted(table)})").fetchall():
             if column in _KEPT or kind.lower() != "text":
