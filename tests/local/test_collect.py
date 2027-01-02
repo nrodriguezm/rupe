@@ -389,6 +389,26 @@ def test_pages_that_the_first_one_does_not_link(setup, site, database, tmp_path)
     assert setup("--steps", "lines") == 0 and not [p for p in site.log[asked:] if "900011" in p]
 
 
+def test_an_earlier_page_that_failed_and_a_publication_that_shrinks(setup, site, database, tmp_path):
+    _many_lines(site)
+    links = '<a href="/consultas/items/id/900011/page/{0}">{0}</a>'.format
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", pagination=links(2) + links(3))
+    site.pages[MORE.format(3)] = site.pages[MORE.format(3)].replace(b'<div id="pagination">', b'<div id="pagination">' + links(4).encode())
+    site.pages[MORE.format(4)] = (item(400, "TORNILLO", "FERRETERIA INVENTADA S A") + f'<div id="pagination">{links(3)}</div>').encode()
+    good, site.pages[MORE.format(2)] = site.pages[MORE.format(2)], b"<html><body>nothing</body></html>"
+    assert setup("--steps", "new") == 0 and _captured(database)[1] == 1 and MORE.format(4) in site.log
+    site.pages[MORE.format(2)] = good
+    assert setup("--steps", "lines") == 0 and _captured(database) == (4, 4)
+    # its next version has one page: the others are not asked for
+    for path in (tmp_path / "collected").rglob("900011-*.html"):
+        os.utime(path, (datetime(2026, 4, 18, 12, tzinfo=UTC).timestamp(),) * 2)
+    site.days["2026-04-18"] = rss(("900011", "18/04/2026 10:00", "19/12/2030 10:00"))
+    site.pages["/consultas/detalle/id/900011"] = award_page("18/04/2026 10:00hs", total="$ 9.999,00")
+    setup.moment["now"] = NOW + timedelta(days=1)
+    asked = len(site.log)
+    assert setup("--steps", "new") == 0 and not [p for p in site.log[asked:] if "/items/" in p] and _captured(database) == (1, 1)
+
+
 def test_missing_lines_of_old_captures_and_extensions(setup, site, database, tmp_path):
     database.execute("update publicaciones set paginas_items = 2 where id = '900001'")
     database.execute("insert into relaciones (publicacion_id, tipo, relacionada_id) values ('900001', 'ampliacion', '900077')")
