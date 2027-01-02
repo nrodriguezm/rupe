@@ -31,7 +31,7 @@ An award can be in both sources: **never add amounts of one to the other.** Give
 - **Columns there** (`actos` is a raw table: do not use it):
   - `v_actor_actos`, acts of a company: `actor_id, actor_rut, actor_nombre, actor_tipo` (`empresa`, `organizacion`, `organismo_publico`, `persona_fisica`), `posible_persona_fisica, grupo` (`compras`, `gasto_observado`, `pagos`, `sanciones` ...), `tipo_acto, resultado, etapa, monto, moneda, fecha, anio, numero, licitacion, resumen, source_url`. No `motivo`.
   - `v_actos`, one row per act: `numero, fecha, anio, tipo_acto, etapa, resultado, motivo, licitacion, actor_nombre, actor_rut, actor_ranking, beneficiario_rut, monto, moneda, resumen, source_url`.
-  - `v_adjudicaciones` there has `empresa, rut, licitacion, numero, fecha, monto, moneda, source_url`: no `actor_rut`.
+  - `v_adjudicaciones` there has `empresa, rut, actor_rut, licitacion, numero, fecha, monto, moneda, source_url`: filter a company by `actor_rut` (most awards print no RUT).
 - **The IMM as a buyer here**: `inciso_norm = 'INTENDENCIA DE MONTEVIDEO' and unidad_norm = 'INTENDENCIA DE MONTEVIDEO'`. IMM totals and rankings: always SQL with both filters. The first alone, `rupe_buyer_awards` and `buyer` take in the Junta Departamental too (1 % of the money).
 - **Tender number**: `licitacion = 'P183924'` there is `numero = 'P183924/2026'` here: search `numero like 'P183924/%'` with the IMM filter. P = licitación pública, A = abreviada, D = compra directa, E = excepción. Three of four have no `numero` here.
 - `numero_resolucion` of `rupe_get_publication` is not a number of resoluciones: do not cite or search it there.
@@ -40,7 +40,7 @@ An award can be in both sources: **never add amounts of one to the other.** Give
 
 - **2022, 2024 and 2025: complete** (ARCE's yearly files, plus captured pages from 2024).
 - **"2023: sin resultados del 10 al 31 de octubre"**: copy that phrase, no other words for the dates. ARCE's file lacks some 6,000 awards: its totals are a minimum. Never write "2022 a 2025 completos".
-- **2026: partial, up to 13 April 2026**, from pages only: purchases that had a published call. Direct purchases without a call and extensions are missing: most of the money. Awards stop before calls: 28 March for the IMM (later ones: resoluciones); `coverage.ultimo_resultado_del_comprador` in the tools gives it by buyer.
+- **2026: partial, up to 13 April 2026**, from pages only: purchases that had a published call. Missing: direct purchases without a call and extensions, most of the money. Awards stop before calls: 28 March for the IMM (later ones: resoluciones); `coverage.ultimo_resultado_del_comprador` in the tools gives it by buyer.
 - Before 2022: no awards, only some calls.
 - **Rule:** an answer with a total, a ranking, a comparison or "no encontré" says which years it covers. If it touches 2026, it says "2026 es parcial: solo compras con llamado publicado, hasta el 13 de abril". Never compare 2026 with another year: no percentage, and no cut to the same months either.
 - `clase = 'llamado'` is a call with no outcome **in this database**. Say "no consta el resultado", never "no se adjudicó". For the IMM, look for the award in resoluciones.
@@ -63,7 +63,7 @@ Six tools. About 16 calls per message for both sources together: plan 1-3 here, 
 
 In the two tools of awards the number of purchases is `publicaciones_distintas` while no row has `lineas_dudosas > 0`. If one has: both figures `_sin_dudosas` of that row, or SQL with `monto_dudoso = 0`; their rankings include flagged lines. The `publicaciones` of each currency repeat a purchase made in two.
 
-Several companies or purchases: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string: a JSON list of strings), never a call for each.
+Several companies: one SQL with `rut in (select value from json_each(?))` and `params` `["[\"212417240011\", \"211057180014\"]"]` (one string: a JSON list of strings), never a call for each.
 
 ## 5. Data
 
@@ -81,9 +81,9 @@ Ignore `publicaciones`, `adjudicaciones` and `ocds_*`: raw sources, the same pur
 
 Every money query has these filters:
 
-1. `es_venta = 0`. The rest are sales and concessions: income of the state.
+1. `es_venta = 0`. The rest are sales and concessions: income.
 2. `monto_dudoso = 0`. Fifteen lines are implausible, most of them typing errors; two of UTE in 2023, gas oil for some 6,900 million each (i409906, i412640), may be real. The tools' totals **include** them: if `lineas_dudosas > 0`, give `total_sin_impuestos_sin_dudosas` **with** `publicaciones_sin_dudosas` of the same row and say what you left out.
-3. `group by moneda`. Never add or convert currencies, nor add their counts: for one count use `count(distinct publicacion_id)` without grouping by currency. `UYI` is UR or UI, not said which; it can be large (4,361 million in 2022): never call the other currencies "montos menores".
+3. `group by moneda`. Never add or convert currencies, nor add their counts: for one count use `count(distinct publicacion_id)` without grouping by currency. `UYI` is UR or UI, not said which; it can be large: never call the other currencies "montos menores".
 4. `monto_sin_impuestos`, and say "sin impuestos". `monto_con_impuestos` is null in most lines: use it only for one purchase that has it. In `compras` and the tools, `monto_total`, `monto_total_con_impuestos`, `suma_items` and `related[].monto` are WITH taxes. Say the basis of every amount; those of resoluciones are "según la resolución".
 
 Also:

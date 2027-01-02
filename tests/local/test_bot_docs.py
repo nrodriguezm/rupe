@@ -115,7 +115,7 @@ def test_every_column_of_the_other_source_is_in_the_file(sql):
 
 def test_the_columns_that_are_not_there_are_not_documented():
     assert set(THERE) == {"v_actor_actos", "v_actos", "v_adjudicaciones"}
-    assert "motivo" not in THERE["v_actor_actos"] and "actor_rut" not in THERE["v_adjudicaciones"]
+    assert "motivo" not in THERE["v_actor_actos"] and {"rut", "actor_rut"} <= THERE["v_adjudicaciones"]
     assert "licitacion" in THERE["v_actor_actos"] and "actor_rut" in THERE["v_actos"]
     assert "motivo" in THERE["v_actos"] and "source_url" in THERE["v_adjudicaciones"]
 
