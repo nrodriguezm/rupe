@@ -4,7 +4,8 @@ Without `--start` it makes no request at all: it prints what it would do and how
 process makes one request at a time. Work left over stays queued in collector.db, so stopping at any moment is safe.
 The pages go to <RUPE_COLLECT_DIR>/{detail,items,ampliaciones}/yyyy/mm/dd/; `rupe replay` turns them into rows.
 
-Exit status: 0 nothing left, 2 the site has trouble, 3 blocked, 4 refused to run, 5 a limit was reached with work left.
+Exit status: 0 nothing left, 2 the site has trouble, 3 blocked, 4 refused to run, 5 a limit was reached with work left,
+6 blocked earlier and it is too soon, 7 blocked for the third time in a row or more.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from lxml import html
 
 from rupe import db, settings
 from rupe.collector import feed, state
-from rupe.collector.client import DEFAULT_DELAY, Blocked, LimitReached, PoliteClient, Refused, Response, Stop, Trouble
+from rupe.collector.client import DEFAULT_DELAY, Blocked, LimitReached, PoliteClient, Refused, Response, Stop, TooEarly, Trouble
 from rupe.collector.feed import LOCAL, UTC_FORMAT
 from rupe.parsers.detail import NotAPublication, decode, page_items, parse_detail
 
@@ -37,6 +38,7 @@ SECONDS_PER_ANSWER = 0.7     # assumed, only for the estimate
 BYTES_PER_PAGE = 17_000      # mean of the 81,170 pages stored so far
 MAX_UNREADABLE = 3           # times that a page of lines is asked for when its answer is not one
 STUCK_MINUTES = 60           # without a request nor a change of stage; the longest wait between attempts is 15 minutes
+GIVE_UP_BLOCKS = 3
 BLOCK_HOURS = (2, 12, 48)    # no run may start before this, after the 1st, 2nd and later block in a row
 
 
@@ -178,7 +180,8 @@ class Collector:
             elif item.modificado and item.modificado.astimezone(UTC).strftime(UTC_FORMAT) > seen:
                 changed += 1                   # e.g. a call whose outcome was published that day
                 state.want(self.state, "detalle", item.id, "modificada")
-        self.state.execute("insert or replace into listas values (?,?,?,?)", (lista, day.isoformat(), len(items), read))
+        self.state.execute("insert into listas (lista, dia, listadas, leido_en) values (?,?,?,?) on conflict do update "
+                           "set listadas = excluded.listadas, leido_en = excluded.leido_en", (lista, day.isoformat(), len(items), read))
         self.state.commit()
         self.log(f"{lista} {day} listed={len(items)} new={new} changed={changed}")
 
@@ -275,10 +278,12 @@ class Collector:
         self.client.require(*(feed.path(sample, sample, lista) for lista in LISTS.values()), *(p.format(id=1, pagina=2) for p in PATHS.values()))
         self.check_disk()
         self.fetch_queue()                     # what an earlier run left
+        self._complete()
         for step, lista in LISTS.items():
             for day in self.days(lista) if step in self.args.steps else ():
                 self.discover(lista, day)
                 self.fetch_queue()
+                self._complete()
         for step, tipo, motivo, ids in (("open", "detalle", "abierta", self.open_calls), ("lines", "detalle", "lineas", self._incomplete),
                                         ("extensions", "ampliacion", "ampliacion", self.extensions)):
             if step in self.args.steps:
@@ -287,6 +292,11 @@ class Collector:
                 self.state.commit()
                 self.log(f"step={step} pages={len(wanted)}")
                 self.fetch_queue()
+
+    def _complete(self) -> None:
+        """The queue is empty: every page that the lists asked for was fetched."""
+        self.state.execute("update listas set completa = 1 where completa = 0")
+        self.state.commit()
 
     def _incomplete(self) -> list[str]:
         """The first page is fetched again too: the lines of April and of today may not be the same."""
@@ -311,7 +321,7 @@ def execute(args, **client_options) -> int:
             collector = Collector(args, client)
             until = state.get_meta(collector.state, "blocked_until")
             if until > collector.now().strftime(UTC_FORMAT):
-                raise Refused(f"the site blocked an earlier run: nothing may run before {until}")
+                raise TooEarly(f"the site blocked an earlier run: nothing may run before {until}")
             collector.run()
             state.set_meta(collector.state, "blocks", 0)
         except Stop as exc:
@@ -323,6 +333,7 @@ def execute(args, **client_options) -> int:
                 wait = max(timedelta(hours=BLOCK_HOURS[min(blocks, len(BLOCK_HOURS)) - 1]), timedelta(seconds=exc.retry_after))
                 state.set_meta(collector.state, "blocks", blocks)
                 state.set_meta(collector.state, "blocked_until", (collector.now() + wait).strftime(UTC_FORMAT))
+                code = 7 if blocks >= GIVE_UP_BLOCKS else code
                 reason = f"BLOCKED ({blocks} in a row, next run in {wait}): {reason}"
         summary = {"stage": "collect", "exit": code, "reason": reason}
         if collector:
@@ -342,7 +353,7 @@ def _utc(value: datetime) -> str:
 
 
 def status(data_dir: Path, now: datetime | None = None) -> dict:
-    """What collector.db and the loop's state file say. `healthy` is false when the loop stopped, or has done nothing for STUCK_MINUTES."""
+    """What collector.db and the loop's state file say. `healthy` is false when the loop stopped, when the site blocked its last run, or when it has done nothing for STUCK_MINUTES."""
     now, path = now or datetime.now(UTC), data_dir / "collector.db"
     loop_file = data_dir / "logs" / "loop.state"
     words = loop_file.read_text().split(maxsplit=2) if loop_file.is_file() else []           # "<state> <epoch> <text>"
@@ -364,7 +375,7 @@ def status(data_dir: Path, now: datetime | None = None) -> dict:
             last = max(last, datetime.strptime(out["last_request"], UTC_FORMAT).replace(tzinfo=UTC).timestamp())
     kind = loop["state"] if loop else None
     asleep = kind == "sleeping" and now.timestamp() < int(words[1]) + 600
-    out["healthy"] = bool(loop) and kind != "stopped" and (asleep or now.timestamp() - last < STUCK_MINUTES * 60)
+    out["healthy"] = bool(loop) and kind != "stopped" and not out.get("blocked_until") and (asleep or now.timestamp() - last < STUCK_MINUTES * 60)
     return out
 
 

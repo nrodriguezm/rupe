@@ -45,6 +45,11 @@ class Refused(Stop):
     code = 4
 
 
+class TooEarly(Stop):
+    """An earlier run was blocked, and its wait is not over."""
+    code = 6
+
+
 class LimitReached(Stop):
     code = 5
 

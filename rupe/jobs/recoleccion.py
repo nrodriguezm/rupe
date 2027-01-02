@@ -16,19 +16,13 @@ def update(conn, collector_db: Path) -> dict:
         return {}
     state = sqlite3.connect(f"file:{collector_db}?mode=ro", uri=True, timeout=60)
     try:
-        pending = state.execute("select count(*) from paginas where estado = 'pendiente'").fetchone()[0]
-        newest = state.execute("select lista, dia from listas order by leido_en desc, dia desc limit 1").fetchone()
-        rows = state.execute("select lista, dia, leido_en from listas order by lista, dia").fetchall()
+        rows = state.execute("select lista, dia, leido_en from listas where completa = 1 order by lista, dia").fetchall()
     finally:
         state.close()
     runs: dict[str, list] = {}
-    closed = set()
     for lista, dia, read in rows:
-        ended = datetime.strptime(read, UTC_FORMAT).replace(tzinfo=UTC).astimezone(LOCAL).date() > date.fromisoformat(dia)
-        # the queue is emptied after each list, so what is pending is of the one read last
-        if lista in closed or not ended or pending and (lista, dia) == newest:
-            closed.add(lista)           # the run ends the day before
-            continue
+        if datetime.strptime(read, UTC_FORMAT).replace(tzinfo=UTC).astimezone(LOCAL).date() <= date.fromisoformat(dia):
+            continue           # read before the day was over
         day, run = date.fromisoformat(dia), runs.get(lista)
         if run and day - run[1] == timedelta(days=1):
             run[1], run[2] = day, max(run[2], read)

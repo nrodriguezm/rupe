@@ -52,12 +52,12 @@ stop() {       # exit status, why
   log "STOP: $2"
   state stopped 0 "$2"
   [ -n "${RUPE_HOLD:-}" ] || exit "$1"
-  echo "$(date '+%F %T') $2" > "$STOPPED"
+  echo "$(date '+%F %T') $2" > "$STOPPED" || { log "cannot write $STOPPED: nothing runs until the container starts again"; exec sleep infinity; }
   hold "$2"
-  blocks=0 failures=0
+  failures=0
 }
 
-blocks=0 failures=0
+failures=0
 [ -z "${RUPE_HOLD:-}" ] || [ ! -e "$STOPPED" ] || { log "$STOPPED exists: nothing runs"; hold "$(head -n 1 "$STOPPED")"; }
 
 # The new pages into the database and into the copy that the query server reads. A failure here does not stop the collection.
@@ -72,7 +72,7 @@ load() {
 
 # Some steps of `rupe collect` until nothing is left, loading after each stretch. First argument: the first day.
 collect() {
-  local code seconds from="$1"
+  local code from="$1"
   shift
   while true; do
     log "collect from $from $*"
@@ -80,15 +80,13 @@ collect() {
     $RUPE collect --start --from "$from" --max-requests "$STRETCH" "$@" 9>&- > "$DATA_DIR/logs/collect.last" 2>&1
     code=$?
     tail -n 40 "$DATA_DIR/logs/collect.last" | tee -a "$LOG"       # its lines carry their own time
-    if [ "$code" -ne 4 ]; then load; fi
+    case "$code" in 4|6) ;; *) load ;; esac
     case "$code" in
-      0) blocks=0 failures=0; return 0 ;;
-      5) blocks=0 failures=0 ;;
-      3) blocks=$((blocks + 1))
-         if [ "$blocks" -ge 3 ]; then stop 3 "blocked $blocks times in a row"; continue; fi
-         # the command itself refuses to run before the time it printed
-         seconds=$((blocks == 1 ? ${RUPE_BLOCK_SLEEP:-7500} : ${RUPE_BLOCK_SLEEP:-7500} * 6))
-         rest "$seconds" "blocked by the site" ;;
+      0) failures=0; return 0 ;;
+      5) failures=0 ;;
+      # collector.db remembers the blocks and refuses to run (6, without a request) until 2, 12 or 48 hours have passed
+      3|6) rest "${RUPE_BLOCK_SLEEP:-1800}" "blocked by the site: $(grep -o 'next run in [^)]*\|nothing may run before [^"]*' "$DATA_DIR/logs/collect.last" | tail -n 1)" ;;
+      7) stop 3 "blocked three times in a row or more" ;;
       4) stop 4 "refused to run: $(tail -n 1 "$DATA_DIR/logs/collect.last")" ;;
       *) failures=$((failures + 1))
          if [ "$failures" -ge 8 ]; then stop 2 "$failures failures in a row"; continue; fi

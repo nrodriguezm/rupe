@@ -466,12 +466,14 @@ def test_block_is_remembered(setup, site, tmp_path, capsys):
     assert site.details() == ["900010"] and "BLOCKED (1 in a row" in capsys.readouterr().out
     assert not (tmp_path / "collected").exists()
     n = len(site.log)
-    assert setup("--steps", "new") == 4 and len(site.log) == n    # not even robots.txt is requested
+    assert setup("--steps", "new") == 6 and len(site.log) == n    # not even robots.txt is requested
     setup.moment["now"] = NOW + timedelta(hours=3)
     assert setup("--steps", "new") == 3
     setup.moment["now"] = NOW + timedelta(hours=14)
-    assert setup("--steps", "new") == 4                           # the second wait is 12 hours
+    assert setup("--steps", "new") == 6                           # the second wait is 12 hours
     setup.moment["now"] = NOW + timedelta(hours=16)
+    assert setup("--steps", "new") == 7                           # the third in a row: the loop gives up
+    setup.moment["now"] = NOW + timedelta(hours=65)
     site.pages["/consultas/detalle/id/900010"] = call_page()
     site.pages["/consultas/detalle/id/900011"] = call_page()
     assert setup("--steps", "new") == 0
@@ -565,6 +567,15 @@ def test_a_day_with_pages_left_is_not_covered(setup, site, database, tmp_path):
         site.pages[f"/consultas/detalle/id/9000{day}"] = call_page(f"{day}/04/2026 10:00hs")
     assert setup("--steps", "new", "--max-requests", "4") == 5
     assert recoleccion.update(database, tmp_path / "collector.db") == {"llamados": ["2026-04-18", "2026-04-18"]}
+    assert setup("--steps", "new") == 0
+    assert recoleccion.update(database, tmp_path / "collector.db") == {"llamados": ["2026-04-18", "2026-04-19"]}
+    # a recent day listed again with pages left, or an earlier stretch begun later, take nothing back
+    setup.moment["now"] = NOW + timedelta(days=1)
+    site.days["2026-04-18"] = rss(("900050", "18/04/2026 11:00", "18/04/2026 11:00"))
+    assert setup("--steps", "new", "--max-requests", "2") == 5 and recoleccion.update(database, tmp_path / "collector.db")["llamados"][1] == "2026-04-19"
+    site.pages["/consultas/detalle/id/900050"] = call_page()
+    assert setup("--steps", "new", "--from", "2026-04-10", "--max-requests", "4") == 5
+    assert recoleccion.update(database, tmp_path / "collector.db") == {"llamados": ["2026-04-18", "2026-04-19"]}
 
 
 def test_status(setup, site, tmp_path, capsys):
@@ -623,7 +634,7 @@ def test_loop_holds_still_after_it_stopped(tmp_path):
     assert report["healthy"] is False and report["loop"]["state"] == "stopped" and "blocked 3 times" in report["loop"]["text"]
 
 
-@pytest.mark.parametrize("codes, expected, runs", [([3, 3, 3, 0], 3, 3), ([3, 5, 3, 3, 0, 0, 0], 0, 7), ([4], 4, 1), ([2] * 8, 2, 8)])
+@pytest.mark.parametrize("codes, expected, runs", [([3, 6, 6, 3, 6, 7, 0], 3, 6), ([3, 6, 5, 3, 0, 0, 0], 0, 7), ([4], 4, 1), ([2] * 8, 2, 8)])
 def test_loop_gives_up(tmp_path, codes, expected, runs):
     code, calls, _ = loop(tmp_path, codes)
     assert code == expected and sum(c.startswith("collect") for c in calls) == runs

@@ -980,9 +980,12 @@ def gap_phrase(year: int, gaps: list) -> str:
 
 def _partial_years(conn, present: list[int], files: dict) -> list[dict]:
     """Years without a yearly file, as far as the collector read them: a phrase for each, to be copied. Empty when it never ran."""
-    read = {r[0]: (r[1], r[2]) for r in conn.execute("select lista, desde, hasta from recoleccion")}
+    try:
+        read = {r[0]: (r[1], r[2]) for r in conn.execute("select lista, desde, hasta from recoleccion")}
+    except sqlite3.OperationalError:           # a copy made before that table existed
+        return []
     calls, outcomes, out = read.get("llamados"), read.get("resultados"), []
-    for year in [y for y in present if y not in files and calls and y >= int(calls[0][:4])]:
+    for year in [y for y in present if y not in files and calls and calls[0][:4] <= str(y) <= calls[1][:4]]:
         first, last = f"{year}-01-01", f"{year}-12-31"
         with_call = min(calls[1], last)
         every = min(outcomes[1], last) if outcomes and outcomes[0] <= first <= outcomes[1] else None
