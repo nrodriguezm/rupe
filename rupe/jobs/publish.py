@@ -2,7 +2,7 @@
 
 It is made from a snapshot, without the internal tables (documentos_personales, raw_files, raw_items, pipeline_runs),
 with every C.I. number removed from the free text, without the RUT of any possible natural person, and packed again, so that no deleted page is left in the file. A query
-cannot get out of it what it does not hold. Run it after each load; the file is replaced in one step.
+cannot get out of it what it does not hold. With RUPE_MASK=0 the numbers and texts stay as in the full database, and only the internal tables are left out. Run it after each load; the file is replaced in one step.
 """
 from __future__ import annotations
 
@@ -144,7 +144,8 @@ def _rebuild_index(conn, table: str) -> None:
 def publish(source: Path, target: Path) -> dict:
     if source.resolve() == target.resolve():
         raise SystemExit("rupe publish: the copy cannot replace the database it is made from")
-    known = privacy.known_ci_digits(source)          # raises when it cannot be read: no copy is better than an unmasked one
+    masked = settings.MASK
+    known = privacy.known_ci_digits(source) if masked else frozenset()          # raises when it cannot be read: no copy is better than an unmasked one
     target.parent.mkdir(parents=True, exist_ok=True)
     # Made next to the source, never in the directory that the server sees: until the end it holds everything.
     staging = source.resolve().parent / ".publish"
@@ -161,13 +162,13 @@ def publish(source: Path, target: Path) -> dict:
         conn.execute("pragma journal_mode = off")
         conn.execute("pragma foreign_keys = off")
         conn.execute("pragma temp_store = file")
-        others = _other_documents(conn)
+        others = _other_documents(conn) if masked else frozenset()
         for table in core.INTERNAL_TABLES:
             conn.execute(f"drop table if exists {table}")
-        hidden, hidden_rows = _hide_ruts(conn)
-        masked = _redact(conn, known, hidden, others)
+        hidden, hidden_rows = _hide_ruts(conn) if masked else (frozenset(), {})
+        changed = _redact(conn, known, hidden, others) if masked else 0
         conn.execute("update publicaciones set raw_path = ''")        # a path of this machine
-        for table in core.PUBLIC_FTS:
+        for table in core.PUBLIC_FTS if masked else ():
             _rebuild_index(conn, table)
         conn.row_factory = sqlite3.Row
         largest = mayores.build(conn)        # from the masked texts, and also when the database was loaded by an earlier version
@@ -178,8 +179,8 @@ def publish(source: Path, target: Path) -> dict:
                    if n not in core.PUBLIC_TABLES and not core.is_index_table(n)]
         if unknown:
             raise SystemExit(f"rupe publish: tables that are neither public nor internal in rupe/tools/core.py: {', '.join(unknown)}")
-        conn.execute(f"create table {core.PUBLIC_MARK} (creada text not null default (datetime('now')))")
-        conn.execute(f"insert into {core.PUBLIC_MARK} default values")
+        conn.execute(f"create table {core.PUBLIC_MARK} (creada text not null default (datetime('now')), enmascarada integer not null)")
+        conn.execute(f"insert into {core.PUBLIC_MARK} (enmascarada) values (?)", (int(masked),))
         conn.execute("vacuum")
         conn.execute("pragma journal_mode = delete")
         if (check := conn.execute("pragma quick_check").fetchone()[0]) != "ok":
@@ -191,7 +192,7 @@ def publish(source: Path, target: Path) -> dict:
         for leftover in staging.iterdir():
             leftover.unlink()
         staging.rmdir()
-    return {"file": str(target), "bytes": target.stat().st_size, "masked_values": masked, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows, "mayores_compras": largest, "cobertura_mensual": months, "totales_anuales": totals}
+    return {"file": str(target), "bytes": target.stat().st_size, "masking": masked, "masked_values": changed, "hidden_ruts": len(hidden), "hidden_rut_rows": hidden_rows, "mayores_compras": largest, "cobertura_mensual": months, "totales_anuales": totals}
 
 
 def _cmd(args) -> int:

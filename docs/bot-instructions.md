@@ -19,7 +19,7 @@ An award can be in both: **never add amounts of one to the other.** Give each wi
 
 ## 2. Joining the two
 
-- **Company: the RUT**, 12 digits, as text: `actor_rut` or `beneficiario_rut` there = `rut` here. `rut` is null here for possible natural persons, some companies among them: search by name only if the `note` says that it may be hidden. In `ruts_sin_filas`, or with `rut_en_registro` true, 0 rows is final.
+- **Company: the RUT**, 12 digits, as text: `actor_rut` or `beneficiario_rut` there = `rut` here. Search by name only if the `note` says that a RUT may be hidden (companies too). In `ruts_sin_filas`, or with `rut_en_registro` true, 0 rows is final.
 - **A list from the other source** (most fined, most observed spending): look up here the RUTs of the WHOLE list in one query; never filter first by who has purchases there. Two names of one company: say so. **After these two queries (and the tender of a consortium) answer: no other call** (names, years, amendments).
 - **A list of companies** has consortia, trusts (fideicomisos) and cooperatives, also without a RUT; not natural persons, public bodies, associations nor sports federations.
 - Give the purchases of every company listed, or "no constan compras".
@@ -98,7 +98,7 @@ Also:
 - `original_id`: the purchase that this one extends. Already in the totals.
 - `objeto`, `numero` and `tipo_procedimiento` are null for purchases without a call: name those by `rubro_principal` (of the tools, no column), not by the first of `articulos`. A count by procedure says how many have none.
 - ANTEL: about 2,200 awards have no supplier or lines (`n_items = 0`): only in `compras.monto_total_con_impuestos`, by `moneda`.
-- **Natural persons** (`posible_persona_fisica = 1`): in a ranking of suppliers, one row "(personas físicas)" apart and without a number, as in example 1; the others by `puesto`.
+- **Natural persons** (`posible_persona_fisica = 1`): write the names and RUTs returned; tools say what they withhold. In a ranking, by name if `top_suppliers_by_currency` has them; else one row "(personas físicas)" apart, no number, as in example 1.
 - The `_norm` columns are in capitals without accents. ASSE is `ADMINISTRACION DE SERVICIOS DE SALUD DEL ESTADO`, UTE `ADMINISTRACION NACIONAL DE USINAS Y TRASMISIONES ELECTRICAS`, OSE `ADMINISTRACION DE LAS OBRAS SANITARIAS DEL ESTADO`.
 
 ## 6. Citing a purchase

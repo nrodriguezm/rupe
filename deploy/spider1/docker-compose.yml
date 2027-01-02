@@ -5,6 +5,7 @@
 #   docker compose -f deploy/spider1/docker-compose.yml up -d rupe-mcp
 # Needs deploy/spider1/.env (mode 600, never committed) with
 #   RUPE_MCP_TOKEN=<32+ random characters>      RUPE_MCP_ALLOWED_HOSTS=<optional extra host names>
+#   RUPE_MASK=<0 = no masking of the numbers of natural persons; anything else, or nothing = masked>
 name: rupe
 services:
   rupe-job:
@@ -13,6 +14,8 @@ services:
     profiles: ["job"]          # only through `docker compose run`
     user: "${RUPE_UID:-1000}:${RUPE_GID:-1000}"
     command: ["rupe", "replay"]
+    environment:
+      RUPE_MASK: "${RUPE_MASK:-1}"      # the same in rupe-loop, which publishes too, and in rupe-mcp
     volumes:
       - ${RUPE_DATA_HOST:-/home/nrodriguezm/rupe-data}:/data
       - ${RUPE_RAW_HOST:-/home/nrodriguezm/.openclaw/workspace/rupe/raw_storage}:/raw:ro
@@ -47,6 +50,7 @@ services:
       <<: *collect_environment
       RUPE_OUTCOMES_FROM: "${RUPE_OUTCOMES_FROM-2026-01-01}"      # every outcome, with a call or not; empty = only purchases with a call
       RUPE_PUBLISH: "1"
+      RUPE_MASK: "${RUPE_MASK:-1}"
       RUPE_HOLD: "1"
     volumes: *collect_volumes
     cpus: 2
@@ -70,6 +74,7 @@ services:
     command: ["rupe", "mcp", "--http", "0.0.0.0:8765"]
     environment:
       RUPE_DB_PATH: /data/public/rupe.db
+      RUPE_MASK: "${RUPE_MASK:-1}"
       RUPE_MCP_TOKEN: "${RUPE_MCP_TOKEN:?set RUPE_MCP_TOKEN in deploy/spider1/.env}"
       RUPE_MCP_ALLOWED_HOSTS: "rupe-mcp,${RUPE_MCP_ALLOWED_HOSTS:-}"
       RUPE_MCP_MAX_RESULT_CHARS: "${RUPE_MCP_MAX_RESULT_CHARS:-60000}"

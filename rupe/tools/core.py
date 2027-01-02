@@ -117,6 +117,33 @@ def is_public_copy(db_path=None) -> bool:
     return PUBLIC_MARK in names and not names & INTERNAL_TABLES
 
 
+def _copy_is_masked(conn) -> bool | None:
+    """Was this copy made with the masking on? None for a database that is no copy. One made before the setting existed has no such column: masked."""
+    columns = {r[1] for r in conn.execute(f"pragma table_info({PUBLIC_MARK})")}
+    if not columns:
+        return None
+    return "enmascarada" not in columns or bool(conn.execute(f"select coalesce(max(enmascarada), 1) from {PUBLIC_MARK}").fetchone()[0])
+
+
+def is_unmasked_copy(db_path=None) -> bool:
+    conn = connect_ro(db_path)
+    try:
+        return _copy_is_masked(conn) is False
+    finally:
+        conn.close()
+
+
+def masking(db_path=None) -> bool:
+    """Is anything withheld in the results of this database? By the setting (RUPE_MASK), or because the copy was made with the masking on: its numbers are not in it."""
+    if settings.MASK:
+        return True
+    conn = connect_ro(db_path)
+    try:
+        return _copy_is_masked(conn) is True
+    finally:
+        conn.close()
+
+
 def connect_ro(db_path=None) -> sqlite3.Connection:
     path = _db_path(db_path)
     if not path.exists():
@@ -221,6 +248,7 @@ _NO_DUBIOUS_HERE = ("the filter monto_dudoso = 0 leaves the flagged lines out, s
 _NO_NUMBER = "sin número: citar por su publicacion_id"
 _HIDDEN_RUT = ("the RUT of a possible natural person (sole proprietors too) is never given nor found here. Look for the name "
                "(rupe_find_supplier, and denominacion_norm in rupe_registro) before saying that it is not in the data or in the register")
+_UNKNOWN_RUT = "no supplier and no row of the register has it, and nothing is hidden here. Check its digits, or look for the name"
 
 
 def _cell(value) -> tuple[Any, bool]:
@@ -325,14 +353,14 @@ def _sql_error(exc: Exception, timeout_s: float, sql: str, db_path) -> ToolError
     return ToolError("sqlite_error", message, hint)
 
 
-def _asked_ruts(conn, text: str) -> tuple[list[dict], list[str]]:
-    """The RUTs written in a query: those known here, and those that no table gives. One of a possible natural person is among the second, whatever the database."""
+def _asked_ruts(conn, text: str, masked: bool = True) -> tuple[list[dict], list[str]]:
+    """The RUTs written in a query: those known here, and those that no table gives. With the masking on, one of a possible natural person is among the second, whatever the database."""
     known, absent = [], []
     try:
         for rut in list(dict.fromkeys(re.findall(r"(?<!\d)\d{12}(?!\d)", text)))[:SQL_LIST_RUTS]:
             registered = conn.execute("select denominacion, posible_persona_fisica from rupe_registro where rut = ?", (rut,)).fetchone()
             supplier = conn.execute("select nombre, posible_persona_fisica, n_adjudicaciones from proveedores where rut = ?", (rut,)).fetchone()
-            if (found := [row for row in (registered, supplier) if row]) and not any(row["posible_persona_fisica"] for row in found):
+            if (found := [row for row in (registered, supplier) if row]) and not (masked and any(row["posible_persona_fisica"] for row in found)):
                 known.append({"rut": rut, "nombre": found[0][0], "rut_en_registro": registered is not None, "adjudicaciones_en_total": supplier["n_adjudicaciones"] if supplier else 0})
             else:
                 absent.append(rut)
@@ -1122,13 +1150,14 @@ def _cite(row: dict) -> dict:
     return {"publicacion_id": row["publicacion_id"], "cita": f"publicación {row['publicacion_id']}{day} ({row['source_url']})"} | row if row.get("source_url") else row
 
 
-def _by_supplier(conn, ids: list) -> list[dict]:
-    """What each supplier was awarded in those of the purchases that have several. The natural persons of a purchase are one row."""
+def _by_supplier(conn, ids: list, masked: bool = True) -> list[dict]:
+    """What each supplier was awarded in those of the purchases that have several. With the masking on, the natural persons of a purchase are one row."""
+    who = ("case when posible_persona_fisica = 1 then 0 else proveedor_id end as quien, publicacion_id, case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as proveedor"
+           if masked else "proveedor_id as quien, publicacion_id, proveedor")
     ids = list(dict.fromkeys(i for i in ids if isinstance(i, str)))[:SQL_LIST_PURCHASES]
     try:
         rows = [dict(r) for r in conn.execute(
-            "select case when posible_persona_fisica = 1 then 0 else proveedor_id end as quien, publicacion_id, case when posible_persona_fisica = 1 then '(personas físicas)' else proveedor end as proveedor, "
-            "case when posible_persona_fisica = 0 then rut end as rut, posible_persona_fisica, "
+            f"select {who}, {_rut_column(masked)}, posible_persona_fisica, "
             f"count(distinct proveedor_id) as proveedores, moneda, {_AMOUNTS} from v_adjudicaciones where publicacion_id in ({_marks(ids)}) "
             "group by publicacion_id, quien, moneda order by publicacion_id, moneda, abs(sum(monto_sin_impuestos)) desc", ids)]
         each: dict[str, set] = {}
@@ -1166,6 +1195,7 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
         raise ToolError("not_allowed", "the internal tables of the full-text indexes cannot be read", _FTS_HINT)
     max_rows = max(1, min(int(max_rows), SQL_MAX_ROWS_HARD))
     timeout_s = SQL_TIMEOUT_SECONDS if timeout_s is None else float(timeout_s)
+    masked = masking(db_path)
     conn = _guarded(db_path, timeout_s, clock := _Clock(timeout_s))
     started = time.perf_counter()
     try:
@@ -1218,9 +1248,9 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
         if "numero" in result["columns"] and any(row[result["columns"].index("numero")] is None for row in rows):
             notes.append(f"numero null = {_NO_NUMBER}, never with the number of another row")
         columns = result["columns"]
-        known, absent = extra("ruts_de_la_consulta", _asked_ruts, conn, f"{sql} {params}") if not rows or "rut" in columns else ([], [])
+        known, absent = extra("ruts_de_la_consulta", _asked_ruts, conn, f"{sql} {params}", masked) if not rows or "rut" in columns else ([], [])
         if absent:
-            notes.append(f"RUT {', '.join(absent)}: in no table. It may be hidden: {_HIDDEN_RUT}")
+            notes.append(f"RUT {', '.join(absent)}: in no table" + (f". It may be hidden: {_HIDDEN_RUT}" if masked else f": {_UNKNOWN_RUT}"))
         shown = {row[columns.index("rut")] for row in rows} if rows and known else set()
         with_rows, known = sum(k["rut"] in shown for k in known), [k for k in known if k["rut"] not in shown]
         asked = with_rows + len(known) + len(absent)          # fewer than those written when there was no time to look at them all
@@ -1256,7 +1286,7 @@ def sql_query(sql: str, params=None, max_rows: int = SQL_MAX_ROWS, *, timeout_s:
             notes.append("ruts_omitidos: RUTs taken out of these rows (null), because the name beside each was of another supplier: max() and min() take the name and the RUT each on its own. It does not mean that the supplier has no RUT. "
                          "For the pairs group by proveedor_id, or take them from proveedores_por_publicacion")
         if rows and "publicacion_id" in columns and (left_out or _takes_one_supplier(sql)):
-            if several := extra("proveedores_por_publicacion", _by_supplier, conn, [row[columns.index("publicacion_id")] for row in rows]):
+            if several := extra("proveedores_por_publicacion", _by_supplier, conn, [row[columns.index("publicacion_id")] for row in rows], masked):
                 result["proveedores_por_publicacion"] = several[:SUBLIST_MAX]
                 notes.append("some of these purchases have several suppliers: take each name with its own amount from proveedores_por_publicacion (without taxes, every line of the purchase), "
                              "never one name with the amount of all" + (f". It is CUT: only the first {SQL_LIST_PURCHASES} purchases and {SUBLIST_MAX} rows were looked at" if len(several) > SUBLIST_MAX or len({row[columns.index("publicacion_id")] for row in rows}) > SQL_LIST_PURCHASES else ""))
@@ -1432,28 +1462,34 @@ def _dates(date_from, date_to, column: str) -> tuple[list[str], list]:
     return where, params
 
 
-# The RUT of a possible natural person is a number of that person. `rupe publish` takes it out of the served copy; the tools do not give it from any database.
-_SUPPLIER = ("id as proveedor_id, nombre, tipo_doc, case when posible_persona_fisica = 0 then rut end as rut, case when posible_persona_fisica = 0 then rut_valido end as rut_valido, posible_persona_fisica, n_adjudicaciones, n_participaciones, "
-             "primera_fecha, ultima_fecha, en_rupe, rupe_estado")
+# The RUT of a possible natural person is a number of that person. With the masking on, `rupe publish` takes it out of the served copy, and the tools do not give it from any database.
+def _rut_column(masked: bool, column: str = "rut", name: str = "rut", flag: str = "posible_persona_fisica") -> str:
+    return f"case when {flag} = 0 then {column} end as {name}" if masked else f"{column} as {name}"
 
 
-_BY_NAME = f"""
-        select {_SUPPLIER} from proveedores where id in (
-          select proveedor_id from (select proveedor_id, {{key}} as nn from proveedor_nombres
-                                    union all select id, {{own}} from proveedores) n where {{where}})
+def _supplier_columns(masked: bool) -> str:
+    return (f"id as proveedor_id, nombre, tipo_doc, {_rut_column(masked)}, {_rut_column(masked, 'rut_valido', 'rut_valido')}, posible_persona_fisica, n_adjudicaciones, n_participaciones, "
+            "primera_fecha, ultima_fecha, en_rupe, rupe_estado")
+
+
+_BY_NAME = """
+        select {columns} from proveedores where id in (
+          select proveedor_id from (select proveedor_id, {key} as nn from proveedor_nombres
+                                    union all select id, {own} from proveedores) n where {where})
         order by n_adjudicaciones desc, n_participaciones desc, id limit ?"""
 
 
 _LIKE_A_RUT = re.compile(r"\D*(\d\D?){11,12}\D*")
 
 
-def _find(conn, text: str, limit: int) -> list[dict]:
+def _find(conn, text: str, limit: int, masked: bool = True) -> list[dict]:
+    columns = _supplier_columns(masked)
     rut = normalize_rut(text) if _LIKE_A_RUT.fullmatch(text) else None
     if rut:
-        return _rows(conn, f"select {_SUPPLIER} from proveedores where rut = ?", (rut,))
-    as_written = _BY_NAME.format(key="rupe_norm(nombre)", own="nombre_norm", where="{where}"), text
+        return _rows(conn, f"select {columns} from proveedores where rut = ?", (rut,))
+    as_written = _BY_NAME.format(columns=columns, key="rupe_norm(nombre)", own="nombre_norm", where="{where}"), text
     # 'ciemsa' and 'C.I.E.M.S.A.' are written 'C I E M S A'
-    joined = _BY_NAME.format(key="rupe_iniciales(nombre)", own="rupe_iniciales(nombre)", where="{where}"), unir_iniciales(text[:NORM_MAX_CHARS])
+    joined = _BY_NAME.format(columns=columns, key="rupe_iniciales(nombre)", own="rupe_iniciales(nombre)", where="{where}"), unir_iniciales(text[:NORM_MAX_CHARS])
     order = (joined, as_written) if re.search(r"\b\w(?:\W+\w)+\b", norm(text)) else (as_written, joined)     # initials in the question: as one word first
     for query, words in order:
         where, params = _words(conn, "n.nn", words)      # the canonical name or any spelling seen
@@ -1462,16 +1498,16 @@ def _find(conn, text: str, limit: int) -> list[dict]:
     return []
 
 
-def _registered(conn, rut, name) -> list[dict]:
-    """Suppliers of the register that never won nor took part, in the shape of _SUPPLIER. By name, only companies."""
+def _registered(conn, rut, name, masked: bool = True) -> list[dict]:
+    """Suppliers of the register that never won nor took part, in the shape of `_supplier_columns`. By name, only companies with the masking on."""
     if rut:
         where, params = "rut = ?", [normalize_rut(rut)]
     else:
         where, params = _words(conn, "denominacion_norm", name)
         if not params:
             return []
-        where += " and posible_persona_fisica = 0 and rut is not null"
-    found = _rows(conn, "select null as proveedor_id, denominacion as nombre, tipo_doc, case when posible_persona_fisica = 0 then rut end as rut, null as rut_valido, posible_persona_fisica, 0 as n_adjudicaciones, "
+        where += " and posible_persona_fisica = 0 and rut is not null" if masked else ""
+    found = _rows(conn, f"select null as proveedor_id, denominacion as nombre, tipo_doc, {_rut_column(masked)}, null as rut_valido, posible_persona_fisica, 0 as n_adjudicaciones, "
                         "0 as n_participaciones, null as primera_fecha, null as ultima_fecha, 1 as en_rupe, estado as rupe_estado "
                         f"from rupe_registro where {where} order by denominacion_norm, rut limit 10", params)
     for item in found:
@@ -1479,23 +1515,24 @@ def _registered(conn, rut, name) -> list[dict]:
     return found
 
 
-def _one_supplier(conn, proveedor_id, rut, name) -> dict:
+def _one_supplier(conn, proveedor_id, rut, name, masked: bool = True) -> dict:
     if name and not rut and _LIKE_A_RUT.fullmatch(name) and normalize_rut(name):
         rut, name = name, None
     if proveedor_id is not None:
-        found = _rows(conn, f"select {_SUPPLIER} from proveedores where id = ?", (proveedor_id,))
+        found = _rows(conn, f"select {_supplier_columns(masked)} from proveedores where id = ?", (proveedor_id,))
     elif rut or name:
         if rut and not normalize_rut(rut):
             raise ToolError("invalid_arguments", f"a RUT has 12 digits, got {rut!r}")
-        found = _find(conn, str(rut or name), 10)
+        found = _find(conn, str(rut or name), 10, masked)
     else:
         raise ToolError("invalid_arguments", "give proveedor_id, rut or name")
     if not found and proveedor_id is None:
-        found = _registered(conn, rut, name)
+        found = _registered(conn, rut, name, masked)
         if not found:
-            raise ToolError("not_found", "no supplier matches, and the RUPE register has none either" + (", or the RUT is hidden" if rut or normalize_rut(name) else "") if conn.execute("select 1 from rupe_registro limit 1").fetchone()
+            hidden = masked and bool(rut or normalize_rut(name))
+            raise ToolError("not_found", "no supplier matches, and the RUPE register has none either" + (", or the RUT is hidden" if hidden else "") if conn.execute("select 1 from rupe_registro limit 1").fetchone()
                             else "no supplier matches", ("check the RUT, or try rupe_find_supplier with one distinctive word of the name"
-                                                         + (f"; {_HIDDEN_RUT}" if rut or normalize_rut(name) else "")))
+                                                         + (f"; {_HIDDEN_RUT}" if hidden else "")))
     if not found:
         raise ToolError("not_found", "no supplier matches", "try rupe_find_supplier with one distinctive word of the name")
     exact = [f for f in found if name and norm(f["nombre"]) == norm(name)]
@@ -1676,7 +1713,7 @@ def _partial_awards(lists: list[list[dict]], distinct: dict | None, every: list[
     return out
 
 
-def _by_kind(rows: list[dict], listed: dict) -> list[dict]:
+def _by_kind(rows: list[dict], listed: dict, masked: bool = True) -> list[dict]:
     """Companies and natural persons of each currency apart, with a sentence: the total of both was given as that of the companies alone. `rows`: by currency and kind. `listed`: suppliers returned of each currency."""
     out = []
     for currency in dict.fromkeys(row["moneda"] for row in rows):
@@ -1689,7 +1726,7 @@ def _by_kind(rows: list[dict], listed: dict) -> list[dict]:
         people = f" y {_n(count[1])} {'persona física' if count[1] == 1 else 'personas físicas'} por {_n(round(total[1]))}: {_n(round(both))} en total" if count[1] else ""
         said = (f"En {_in_currency(currency)}, {_n(count[0])} {'empresa u organismo' if count[0] == 1 else 'empresas y organismos'} por {_n(round(total[0]))}{people}, sin impuestos"
                 + (" y sin las líneas dudosas" if flagged else ""))
-        cut = sum(row["proveedores"] for row in rows if row["moneda"] == currency and not row["persona"]) > listed.get(currency, 0)
+        cut = sum(row["proveedores"] for row in rows if row["moneda"] == currency and not (masked and row["persona"])) > listed.get(currency, 0)
         out.append({"moneda": currency, "empresas": count[0], "total_empresas": total[0], "personas_fisicas": count[1], "total_personas_fisicas": total[1], "total_sin_impuestos": both,
                     "sin_lineas_dudosas": flagged, "lista_completa": not cut, "frase": said + ("; esta lista no es completa." if cut else ".")})
     return out
@@ -1900,13 +1937,27 @@ _NOTES = [
 ]
 
 
+# The notes of a database where nothing is withheld, in the place of those that say otherwise.
+_NOTES_UNMASKED = {
+    0: "RUT is 12-digit TEXT ('216605180015'); the same key as actores.rut in the resoluciones database. Compare as text. Suppliers with posible_persona_fisica = 1 "
+       "have it too; it is null only for those identified by another document (tipo_doc).",
+    10: "Rankings: a supplier with posible_persona_fisica = 1 may be an individual trading under their own name. The flag only says so: names and RUTs are given for them as for the others.",
+}
+assert _NOTES[0].startswith("RUT is") and _NOTES[10].startswith("Rankings:")
+
+
+def _notes(masked: bool) -> list[str]:
+    return _NOTES if masked else [_NOTES_UNMASKED.get(i, note) for i, note in enumerate(_NOTES)]
+
+
 def describe_schema(top_n: int = 20, *, db_path=None) -> dict:
     top_n = _limit(top_n)
-    key = str(_db_path(db_path))
+    masked = masking(db_path)
+    key = (str(_db_path(db_path)), masked)
     with _schema_lock:                 # one caller does the counting, the others wait for it
         cached = _schema_cache.get(key)
         if not cached or time.monotonic() - cached[0] >= SCHEMA_CACHE_SECONDS:
-            cached = _schema_cache[key] = (time.monotonic(), _describe(db_path))
+            cached = _schema_cache[key] = (time.monotonic(), _describe(db_path) | {"notes": _notes(masked)})
     full = cached[1]
     return full | {name: full[name][:top_n] for name in ("tipo_procedimiento", "buyers_top")}
 
@@ -1948,9 +1999,10 @@ _schema_lock = threading.Lock()
 def find_supplier(text: str, limit: int = 20, *, db_path=None) -> dict:
     if not text.strip():
         raise ToolError("invalid_arguments", "text must not be empty")
+    masked = masking(db_path)
     conn = _guarded(db_path, SQL_TIMEOUT_SECONDS)
     try:
-        every = _find(conn, text, -1)
+        every = _find(conn, text, -1, masked)
         found = every[:_limit(limit)]
         for item in found:
             item["nombres"] = [r["nombre"] for r in _rows(
@@ -1958,10 +2010,10 @@ def find_supplier(text: str, limit: int = 20, *, db_path=None) -> dict:
         out = {"count": len(found), "total": len(every), "suppliers": found}
         if len(every) > len(found):
             out["note"] = _cut("suppliers", len(found), len(every), ", those with most purchases first") + "Give more words of the name, or raise limit"
-        if not found and _LIKE_A_RUT.fullmatch(text) and normalize_rut(text) and (known := [r for r in _registered(conn, text, None) if not r["posible_persona_fisica"]]):
+        if not found and _LIKE_A_RUT.fullmatch(text) and normalize_rut(text) and (known := [r for r in _registered(conn, text, None, masked) if not (masked and r["posible_persona_fisica"])]):
             out |= {"rut_en_registro": True, "registro": known[0], "hint": f"this RUT is in the register and {_FINAL}"}
         elif not found:
-            out["hint"] = f"no supplier that won or took part has this RUT, or it is hidden: {_HIDDEN_RUT}" if normalize_rut(text) else (
+            out["hint"] = (f"no supplier that won or took part has this RUT, or it is hidden: {_HIDDEN_RUT}" if masked else f"this RUT is not here: {_UNKNOWN_RUT}") if normalize_rut(text) else (
                 "no supplier that won or took part has these words in its name. Trade names are not here: try one word of the legal name, "
                 "or look in the register: select rut, denominacion, estado from rupe_registro where denominacion_norm like '%WORD%'")
         return out
@@ -1971,9 +2023,10 @@ def find_supplier(text: str, limit: int = 20, *, db_path=None) -> dict:
 
 def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_id: int | None = None, date_from: str | None = None,
                     date_to: str | None = None, buyer: str | None = None, limit: int = 20, *, db_path=None) -> dict:
+    masked = masking(db_path)
     conn = _guarded(db_path, SQL_TIMEOUT_SECONDS)
     try:
-        supplier = _one_supplier(conn, proveedor_id, rut, name)
+        supplier = _one_supplier(conn, proveedor_id, rut, name, masked)
         where, params = _dates(date_from, date_to, "fecha")
         where, params = ["proveedor_id = ?", "es_venta = 0", *where], [supplier["proveedor_id"], *params]
         rest, rest_params = " and ".join(where), list(params)
@@ -1986,7 +2039,7 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
         none = {} if supplier["n_adjudicaciones"] else {"sin_adjudicaciones": (
             ("It is in the RUPE register (estado: " + (supplier["rupe_estado"] or "not given") + ")" if supplier["en_rupe"] else "It took part in purchases")
             + f" and {_FINAL}")}
-        hidden = f". {_HIDDEN_RUT[0].upper()}{_HIDDEN_RUT[1:]}" if supplier["posible_persona_fisica"] else ""
+        hidden = f". {_HIDDEN_RUT[0].upper()}{_HIDDEN_RUT[1:]}" if masked and supplier["posible_persona_fisica"] else ""
         awards, largest, awards_total = _purchases(conn, "fuente, tipo_procedimiento, inciso, unidad_ejecutora, count(*) lineas", cond, params, "fecha desc, publicacion_id desc", _limit(limit))
         buyers_ = _rows(conn, f"select inciso, moneda, count(distinct publicacion_id) publicaciones, {_TOTALS}, count(*) over () as filas_en_total "
                               f"from v_adjudicaciones where {cond} group by inciso_norm, moneda order by 3 desc, 4 desc", params)
@@ -2023,6 +2076,7 @@ def supplier_awards(rut: str | None = None, name: str | None = None, proveedor_i
 def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None = None, limit: int = 20, *, db_path=None) -> dict:
     if not norm(buyer):
         raise ToolError("invalid_arguments", "buyer must not be empty")
+    masked = masking(db_path)
     conn = _guarded(db_path, SQL_TIMEOUT_SECONDS)
     try:
         cond, params, read_as, apart = _buyer(conn, buyer)
@@ -2041,7 +2095,9 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
             kind["proveedores_sin_dudosas"] += sanas > 0
             kind["total_sin_impuestos_sin_dudosas"] += sin_dudosas or 0
             kind["lineas_dudosas"] += row["lineas_dudosas"]
-            if not persona:          # individuals are one line, apart
+            if not masked:
+                ranked.setdefault(row["moneda"], []).append(row | {"posible_persona_fisica": persona})
+            elif not persona:          # individuals are one line, apart
                 ranked.setdefault(row["moneda"], []).append(row)
         top = [{"puesto": n} | row for currency in sorted(ranked, key=lambda m: m or "")
                for n, row in enumerate(sorted(ranked[currency], key=lambda x: (x["total_sin_impuestos"] is None, -(x["total_sin_impuestos"] or 0)))[:_limit(limit)], 1)]
@@ -2052,7 +2108,7 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
         first, largest, largest_total = _purchases(conn, "fuente, tipo_procedimiento, inciso, unidad_ejecutora, cuadra", full, params2, "total_sin_impuestos desc", 10, ranked=True)
         matched_total = _pop_total(matched)
         cut = (_cut("buyer_matches", len(matched), matched_total, " units")
-               + "".join(_cut(f"top_suppliers_by_currency in {m}", sum((r["moneda"] or "sin moneda") == m for r in top), n, " suppliers, the largest first, natural persons apart, the others together in top_suppliers_resto") for m, n in suppliers_total.items())
+               + "".join(_cut(f"top_suppliers_by_currency in {m}", sum((r["moneda"] or "sin moneda") == m for r in top), n, f" suppliers, the largest first, {'natural persons apart' if masked else 'natural persons among them (natural_persons is what they add up to)'}, the others together in top_suppliers_resto") for m, n in suppliers_total.items())
                + _cut("largest_awards", len(first), largest_total, " purchases (one in two currencies counts twice), ordered by the bare number whatever the currency: those of each currency are in largest"))
         people = _rows(conn, f"select '(personas físicas)' proveedor, moneda, count(distinct proveedor_id) proveedores, count(distinct publicacion_id) "
                              f"publicaciones, {_TOTALS} from v_adjudicaciones where {full} and posible_persona_fisica = 1 group by moneda", params2)
@@ -2062,7 +2118,7 @@ def buyer_awards(buyer: str, date_from: str | None = None, date_to: str | None =
         listed: dict = {}
         for row in top:
             listed[row["moneda"]] = listed.get(row["moneda"], 0) + 1
-        by_kind = _by_kind(list(kinds.values()), listed)
+        by_kind = _by_kind(list(kinds.values()), listed, masked)
         few = [k["frase"] for k in sorted(by_kind, key=lambda k: -k["empresas"]) if not k["lista_completa"]]
         coverage = _coverage(conn, (cond, params), (date_from, date_to))
         distinct = _distinct(conn, full, params2)
@@ -2207,6 +2263,7 @@ _BIDDERS_UNKNOWN = ("oferentes desconocidos: para esta publicación la fuente da
 
 
 def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -> dict:
+    masked = masking(db_path)
     conn = _guarded(db_path, SQL_TIMEOUT_SECONDS)
     try:
         found = _rows(conn, "select c.id as publicacion_id, c.clase, c.estado, c.fuente, c.fuente_lineas, c.tipo_procedimiento, c.numero, c.inciso, "
@@ -2220,7 +2277,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
         pid = pub["publicacion_id"]
         if pub["clase"] == "resultado":
             pub["awards"] = _rows(conn, "select item_nro, descripcion, caracteristicas, proveedor_nombre as proveedor, "
-                                        "case when (select posible_persona_fisica from proveedores v where v.id = proveedor_id) = 0 then proveedor_rut end as rut, cantidad, unidad, "
+                                        f"{_rut_column(masked, 'proveedor_rut', flag='(select posible_persona_fisica from proveedores v where v.id = proveedor_id)')}, cantidad, unidad, "
                                         "precio_unitario, monto_sin_impuestos, monto_con_impuestos, moneda, moneda_inferida from v_lineas "
                                         "where publicacion_id = ? order by orden limit ?", (pid, n))
             pub["totals"] = _rows(conn, "select moneda, count(*) as lineas, round(sum(monto_sin_impuestos), 2) as total_sin_impuestos, "
@@ -2237,12 +2294,12 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
             if conn.execute("select 1 from v_adjudicaciones where publicacion_id = ? and es_venta = 1", (pid,)).fetchone():
                 pub["es_venta"] = True
                 pub["es_venta_nota"] = "venta, arrendamiento o concesión: los montos negativos son ingresos del Estado, no compras"
-            suppliers = _rows(conn, f"select proveedor_id, proveedor, case when posible_persona_fisica = 0 then rut end as rut, posible_persona_fisica, moneda, count(*) as lineas, {_TOTALS}, {_SANE}, "
+            suppliers = _rows(conn, f"select proveedor_id, proveedor, {_rut_column(masked)}, posible_persona_fisica, moneda, count(*) as lineas, {_TOTALS}, {_SANE}, "
                                     "count(*) over () as filas_en_total from v_adjudicaciones where publicacion_id = ? group by proveedor_id, moneda "
                                     "order by moneda, abs(sum(monto_sin_impuestos)) desc limit ?", (pid, SUBLIST_MAX))
             pub["suppliers_total"] = _pop_total(suppliers)
             pub["suppliers"] = _only_when_dubious(suppliers)
-            pub["participants"] = _rows(conn, "select v.nombre, case when v.posible_persona_fisica = 0 then v.rut end as rut, v.tipo_doc from participantes t join proveedores v on v.id = t.proveedor_id "
+            pub["participants"] = _rows(conn, f"select v.nombre, {_rut_column(masked, 'v.rut', flag='v.posible_persona_fisica')}, v.tipo_doc from participantes t join proveedores v on v.id = t.proveedor_id "
                                               "where t.publicacion_id = ? order by v.nombre limit 100", (pid,))
             pub["participants_total"] = conn.execute("select count(*) from participantes where publicacion_id = ?", (pid,)).fetchone()[0]
             if pid.startswith("i") or pub["fuente_lineas"] == "archivo":
@@ -2282,7 +2339,7 @@ def get_publication(publicacion_id: str, max_items: int = 50, *, db_path=None) -
             pub["note"] += (". related_totals counts and adds related by kind and currency, WITH taxes; extensions_totals adds the lines of the publications in extensions, WITHOUT taxes: "
                             "the same extensions seen twice. Both are final, over every row of this publication: copy one, never add the two nor the rows yourself, and do not query again to check")
         if any(row["rut"] is None for row in [*pub.get("awards", []), *pub.get("participants", [])]):
-            pub["note"] += ". rut null: a supplier without a RUT, or a possible natural person, whose number is not given"
+            pub["note"] += ". rut null: a supplier without a RUT, " + ("or a possible natural person, whose number is not given" if masked else "identified by another document")
         if pub["lineas_faltantes"]:
             pub["note"] += ". The last lines of this purchase are missing: totals is a minimum"
         if pub["clase"] == "resultado" and not (pub["estado"] or "").startswith("adjudicada"):
@@ -2340,7 +2397,8 @@ TOOLS: list[Tool] = [
                "proveedor_id": {"type": "integer", "description": "Id from rupe_find_supplier."}, "date_from": _FROM, "date_to": _TO, "buyer": _BUYER, "limit": _LIMIT_P}),
          supplier_awards),
     Tool("rupe_buyer_awards",
-         "What a state agency bought: totals_all_years and totals per year, by currency, top suppliers by amount in each currency (individuals are grouped), and the "
+         "What a state agency bought: totals_all_years and totals per year, by currency, top suppliers by amount in each currency "
+         f"({'individuals are grouped' if settings.MASK else 'posible_persona_fisica = 1 marks an individual'}), and the "
          "largest awards. `limit` is suppliers per currency.",
          _obj({"buyer": _BUYER, "date_from": _FROM, "date_to": _TO, "limit": _LIMIT_P}, ["buyer"]), buyer_awards),
     Tool("rupe_search_publications",

@@ -159,7 +159,7 @@ rupe tool rupe_buyer_awards '{"buyer": "hospital maciel", "date_from": "2026-01-
 
 ## Safety and privacy
 
-Three barriers for the document numbers of persons:
+Three barriers for the document numbers of persons, with the default setting (`RUPE_MASK=1`):
 
 1. **The HTTP server only answers from the copy made by `rupe publish`.** That copy has no `documentos_personales`, `raw_files`, `raw_items`, `archivos` or `pipeline_runs`, and C.I.
    numbers are taken out of its texts and of its full-text index. It has no RUT of a possible natural person either (`posible_persona_fisica = 1`): null in `proveedores`,
@@ -177,3 +177,15 @@ Also:
   possible natural persons; the other tools do not give them.
 - `posible_persona_fisica = 1` marks a supplier that may be an individual. Do not name them in rankings. Names of individuals are in the copy: only their document numbers, RUT included, and the locality of their row of the register are not.
 - Contact names, e-mails and phones on the pages and in the files are not extracted; the register's fiscal address is not loaded.
+
+### Without the masking
+
+`RUPE_MASK=0` is for a private deployment whose owner decides it. It must be the same for `rupe publish` and for the server:
+
+- `rupe publish` leaves every RUT, locality, name and text as in the full database, and marks the copy as unmasked.
+- The tools give the RUT of a supplier with `posible_persona_fisica = 1`, name it in `top_suppliers_by_currency` (with the flag in the row) and in `proveedores_por_publicacion`, find it in the register by name, and say nowhere that
+  something is hidden. The flag stays. `natural_persons` is still what they add up to.
+- The results are not masked again.
+
+It does not change barrier 2: `documentos_personales` is never in the copy, so a supplier identified by a C.I. or a passport has its name and no number (`tipo_doc` says which document), unless a text has it. `rupe export-ruts` still writes organisations only.
+A server with the masking on refuses an unmasked copy. A server without it that finds a masked copy (published before the change) still says what is hidden.
