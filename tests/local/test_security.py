@@ -219,7 +219,10 @@ def test_the_copy_holds_no_rut_of_a_possible_person(database, sole_proprietor, t
 def test_one_noisy_spelling_does_not_make_a_company(database, sole_proprietor):
     database.execute("insert into participantes values ('i900003', ?, 'GOMEZ INEXISTENTE PEDRO SERVICIOS SA')", (sole_proprietor,))
     database.execute("update rupe_registro set posible_persona_fisica = 0")          # loaded under an older rule
+    nameless = database.execute("insert into proveedores (tipo_doc, doc, rut, rut_valido) values ('RUT', '219999990099', '219999990099', 1) returning id").fetchone()[0]
+    database.execute("insert into participantes values ('i900003', ?, null)", (nameless,))
     suppliers.build(database)
+    assert database.execute("select posible_persona_fisica from proveedores where id = ?", (nameless,)).fetchone()[0] == 1
     assert database.execute("select posible_persona_fisica from proveedores where id = ?", (sole_proprietor,)).fetchone()[0] == 1
     assert database.execute("select group_concat(posible_persona_fisica, '') from (select * from rupe_registro order by rut)").fetchone()[0] == "011"
 
@@ -231,7 +234,9 @@ def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_pa
     database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'ROJAS INEXISTENTE EVA')")       # else `suppliers.build` drops it
     database.execute("insert into proveedores (tipo_doc, doc, nombre) values ('EMPRESA_EXTRANJERA', 'AB 123456', 'FAKE INC')")
     database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'FAKE INC')")
-    zero, text = "012345670014", "PASAPORTE AB123456 O AB 123456, DOC_AB_123456.PDF, 2134567899, NIE 700000000017, RUT 12345670014 Y 21/999999/0032, EMPRESA 219999990016"
+    database.execute("insert into proveedores (tipo_doc, doc, nombre) values ('TESORERIA', 'FAKE-AB-123456', 'FAKE LLC')")
+    database.execute("insert into participantes values ('i900003', last_insert_rowid(), 'FAKE LLC')")
+    zero, text = "012345670014", "PASAPORTE AB123456 O AB 123456, DOC_AB_123456.PDF, 2134567899, NIE 700000000017, RUT 12345670014 Y 21/999999/0032, rut_21_999999_0032.pdf, EMPRESA 219999990016"
     database.execute("insert into rupe_registro (pais, tipo_doc, identificacion, rut, denominacion, denominacion_norm, posible_persona_fisica, localidad) "
                      "values ('URUGUAY', 'RUT', ?, ?, 'DIAZ INEXISTENTE LUZ', 'DIAZ INEXISTENTE LUZ', 1, 'VILLA FICTICIA')", (zero, zero))
     database.execute("insert into ocds_resultados (publicacion_id, release_id, archivo_anio, paquete, fecha, anio, estado, n_items) values ('900088', 'r', 2024, 'p', '2024-03-01', 2024, 'adjudicada', 1)")
@@ -254,7 +259,7 @@ def test_other_personal_numbers_leave_the_copy(database, sole_proprietor, tmp_pa
     publish.publish(settings.DB_PATH, target)
     data = target.read_bytes()
     assert b"PUEBLO IMAGINARIO" in data                              # of a company
-    for number in ("AB123456", "AB 123456", "AB_123456", "700000000017", "2134567899", "12345670014", "21/999999/0032", PERSON_RUT, "1.234.567-8", "VILLA FICTICIA"):
+    for number in ("AB123456", "AB 123456", "AB_123456", "700000000017", "2134567899", "12345670014", "21/999999/0032", "21_999999_0032", "FAKE-AB-123456", PERSON_RUT, "1.234.567-8", "VILLA FICTICIA"):
         assert number.encode() not in data, number
     monkeypatch.setattr(settings, "DB_PATH", target)
     for table in core.PUBLIC_FTS:
@@ -301,6 +306,7 @@ def test_masking_of_names_and_addresses():
     assert privacy.mask_text("9.999.999", known) == privacy.MASK                                   # without its check digit
     for name in ("cv_99999999.pdf", "cv-9.999.999-9.pdf", "9_999_999_9.pdf"):
         assert privacy.mask_address(f"/Resoluciones/{name}", known).count(privacy.MASK) == 1
+    assert privacy.mask_address("/Pliegos/9.999.999/acta.pdf", known) == f"/Pliegos/{privacy.MASK}/acta.pdf"
     assert privacy.mask_address("/Pliegos/99999999/acta.pdf", known) == f"/Pliegos/{privacy.MASK}/acta.pdf"
     assert publish._mask_documents("lote 123456 AB, AB-123456, AB  123456, AB, 123456", frozenset({"AB123456"})) == f"lote 123456 AB, {privacy.MASK}, {privacy.MASK}, AB, 123456"
     assert privacy.mask_address("/Resoluciones/acta_1234567.pdf", known) == "/Resoluciones/acta_1234567.pdf"

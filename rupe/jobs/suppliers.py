@@ -50,9 +50,9 @@ def build(conn) -> dict:
     # the rule may have changed since the register was loaded
     conn.create_function("rupe_persona", 2, lambda tipo, nombre: posible_persona_fisica("RUT" if tipo == "EXTRANJERO" else tipo, nombre), deterministic=True)
     conn.execute("update rupe_registro set posible_persona_fisica = rupe_persona(tipo_doc, denominacion) where posible_persona_fisica <> rupe_persona(tipo_doc, denominacion)")
-    # a supplier that no source names is who the register says
+    # a supplier that no source names may be a person, unless the register shows an organisation
     conn.execute("update proveedores set posible_persona_fisica = 1 where posible_persona_fisica = 0 and id not in (select proveedor_id from proveedor_nombres) "
-                 "and rut in (select rut from rupe_registro where posible_persona_fisica = 1)")
+                 "and rut is not null and rut not in (select rut from rupe_registro where posible_persona_fisica = 0 and rut is not null)")
     conn.execute("""
         with a as (select a.proveedor_id as k, count(distinct a.publicacion_id) as n, min(c.fecha) as d0, max(c.fecha) as d1
                    from v_lineas a join compras c on c.id = a.publicacion_id where c.estado like 'adjudicada%' group by 1),
