@@ -34,6 +34,7 @@ Run `rupe publish` again after every load. `rupe mcp` without `--http` is a stdi
 | `RUPE_MCP_TOKEN` | none | bearer token of the HTTP server, 24 characters or more; needed beyond loopback |
 | `RUPE_MCP_ALLOWED_HOSTS` | none | extra host names, separated by commas |
 | `RUPE_MCP_MAX_RESULT_CHARS` | 200,000 over HTTP | longest result; the deployment sets 60,000 |
+| `RUPE_MASK` | `1` | the masking of the numbers of natural persons, in `rupe publish` and in the tools. Only `0` turns it off, for a private deployment: [docs/querying.md](docs/querying.md#without-the-masking) |
 | `RUPE_MASK_CI` | off | `1` masks C.I. numbers over stdio too |
 | `RUPE_SQL_TIMEOUT` | `10` | seconds for a query |
 | `RUPE_COLLECT_DIR` | `<data>/raw` | where the collector writes its pages |

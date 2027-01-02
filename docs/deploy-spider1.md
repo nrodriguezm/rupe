@@ -30,9 +30,12 @@ $C run --rm rupe-job rupe stats
 $C up -d rupe-mcp                                # start, or restart after a build
 ```
 
-**The server answers only from the copy of `rupe publish`.** The copy has no table of personal documents, no table of raw files or runs, no C.I. number in
+**The server answers only from the copy of `rupe publish`.** With the default setting, the copy has no table of personal documents, no table of raw files or runs, no C.I. number in
 its texts, and no RUT of a possible natural person. `rupe publish` prints how many it took out (`hidden_ruts`, `hidden_rut_rows`). The container mounts only that directory, read-only, with 1 GB of memory and no writable disk. A new copy is used from the next query, without a restart.
 Without a copy the server does not start.
+
+**Masking.** `RUPE_MASK=0` in `deploy/spider1/.env` turns it off in the three services (the owner's decision of 2027-01-02: this deployment is internal). Without that line, or with any other value, the paragraph above applies. After a change: build, recreate `rupe-loop`, which publishes too,
+`rupe publish`, and `up -d --force-recreate rupe-mcp`. What changes: [querying.md](querying.md#without-the-masking).
 
 ## The collector
 

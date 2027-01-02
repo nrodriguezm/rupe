@@ -60,12 +60,15 @@ def _env_max_chars() -> int:
 
 def stdio_options() -> Options:
     """The caller is this machine: the raw registry unless RUPE_MASK_CI=1."""
-    return Options(mask_ci=os.getenv("RUPE_MASK_CI", "") == "1", max_chars=_env_max_chars())
+    return Options(mask_ci=settings.MASK and os.getenv("RUPE_MASK_CI", "") == "1", max_chars=_env_max_chars())
 
 
 def http_options() -> Options:
-    """The caller is another machine. No variable turns the masking, the cap or the public copy off."""
-    return Options(mask_ci=True, max_chars=_env_max_chars() or HTTP_MAX_RESULT_CHARS, public_only=True)
+    """The caller is another machine. No variable turns the cap or the public copy off, and only RUPE_MASK=0 the masking."""
+    return Options(mask_ci=settings.MASK, max_chars=_env_max_chars() or HTTP_MAX_RESULT_CHARS, public_only=True)
+
+
+_UNMASKED_COPY = "this copy was published with RUPE_MASK=0, and this server has the masking on"
 
 
 def render_result(name: str, arguments: dict, options: Options) -> tuple[str, bool]:
@@ -74,6 +77,8 @@ def render_result(name: str, arguments: dict, options: Options) -> tuple[str, bo
         if options.public_only and not core.is_public_copy():
             raise core.ToolError("not_published", "this server only answers from the copy without personal documents",
                                  "run `rupe publish` and point RUPE_DB_PATH at its file")
+        if options.public_only and settings.MASK and core.is_unmasked_copy():
+            raise core.ToolError("not_published", _UNMASKED_COPY, "run `rupe publish` again, without RUPE_MASK=0")
         known = privacy.known_ci_digits() if options.mask_ci else frozenset()      # before the query: no list, no answer
         result = core.call_tool(name, arguments)
         text, limit = json.dumps(result, ensure_ascii=False, default=str), options.max_chars
@@ -211,11 +216,13 @@ def run(http: str | None = None, allowed_hosts: list[str] | None = None) -> int:
             app = http_app(host, allowed_hosts, token or None)
             if not core.is_public_copy():
                 raise ValueError(f"{settings.DB_PATH} holds personal documents: run `rupe publish` and point RUPE_DB_PATH at its file")
+            if settings.MASK and core.is_unmasked_copy():
+                raise ValueError(f"{settings.DB_PATH}: {_UNMASKED_COPY}. Run `rupe publish` again, without RUPE_MASK=0")
         except (ValueError, core.ToolError) as exc:
             print(f"rupe mcp: {exc}", file=sys.stderr)
             return 2
         print(f"rupe mcp: serving {len(core.TOOLS)} tools on http://{host}:{port}/mcp (streamable HTTP, "
-              f"{'bearer token' if token else 'no auth, loopback'}, C.I. masking on, result cap {http_options().max_chars} chars)", file=sys.stderr)
+              f"{'bearer token' if token else 'no auth, loopback'}, masking {'on' if settings.MASK else 'off (RUPE_MASK=0)'}, result cap {http_options().max_chars} chars)", file=sys.stderr)
         uvicorn.run(app, host=host, port=port, log_level="warning", limit_concurrency=MAX_CONNECTIONS)
         return 0
     print(f"rupe mcp: serving {len(core.TOOLS)} tools on stdio", file=sys.stderr)

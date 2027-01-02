@@ -12,7 +12,7 @@ Guidance for agents working in this repo. [README.md](README.md) has the command
 - Two sources (pages of the site, ARCE's yearly files) are joined in `compras` and `v_adjudicaciones`. Never add the tables of one to the other's.
 - A new table goes in `PUBLIC_TABLES` or `INTERNAL_TABLES` of `rupe/tools/core.py`. The HTTP server serves only the copy of `rupe publish`.
 - Natural persons: `posible_persona_fisica()` in `rupe/transforms/documentos.py` decides; over-flagging is the safe side. A flagged supplier keeps its name and loses its RUT in
-  the served copy. A new column that can hold a document number must be handled in `rupe/jobs/publish.py`, with a test.
+  the served copy, unless `RUPE_MASK=0` (private deployments; the default masks, and both modes are tested). A new column that can hold a document number must be handled in `rupe/jobs/publish.py`, with a test.
 - Tool results only gain fields: a chatbot depends on them.
 
 ## Where things are
